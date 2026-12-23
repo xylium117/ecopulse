@@ -998,6 +998,10 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       state.timeseriesData = data.series || [];
+      try {
+        const cacheKey = `ecopulse_last_ts_${state.currentRegion ? state.currentRegion.id : "default"}`;
+        localStorage.setItem(cacheKey, JSON.stringify(state.timeseriesData));
+      } catch (eCache) { /* ignore storage quota errors */ }
 
       if (elements.chartStart) elements.chartStart.textContent = data.start_date;
       if (elements.chartEnd) elements.chartEnd.textContent = data.end_date;
@@ -1022,7 +1026,19 @@
       }
     } catch (err) {
       console.warn("Telemetry fetch fallback:", err);
-      state.timeseriesData = generateFallbackSeries();
+      const cacheKey = `ecopulse_last_ts_${state.currentRegion ? state.currentRegion.id : "default"}`;
+      try {
+        const cached = localStorage.getItem(cacheKey);
+        if (cached) {
+          state.timeseriesData = JSON.parse(cached);
+          if (elements.chartStatus) elements.chartStatus.textContent = "Cached Telemetry (Backend Unreachable)";
+        } else {
+          state.timeseriesData = [];
+          if (elements.chartStatus) elements.chartStatus.textContent = "Telemetry Unavailable (Retrying)";
+        }
+      } catch (e2) {
+        state.timeseriesData = [];
+      }
       hideChartLoading();
       drawChart(state.activeMetric);
       if (elements.modalChartExpanded && elements.modalChartExpanded.classList.contains("open")) {
@@ -1572,10 +1588,14 @@
       const res = await fetch(`${state.apiBase}/api/drought?${params.toString()}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      state.currentVci = Number(data.vci_percentage) || 68.4;
+      state.currentVci = Number(data.vci_percentage) || 0;
+      try {
+        localStorage.setItem(`ecopulse_last_vci_${state.currentRegion ? state.currentRegion.id : "default"}`, String(state.currentVci));
+      } catch (eCache) { /* ignore */ }
       updateVciDisplay();
     } catch (e) {
-      state.currentVci = 68.4;
+      const cachedVci = localStorage.getItem(`ecopulse_last_vci_${state.currentRegion ? state.currentRegion.id : "default"}`);
+      state.currentVci = cachedVci !== null ? Number(cachedVci) : 0;
       updateVciDisplay();
     }
   }
@@ -1594,7 +1614,10 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
 
-      state.currentFfsi = Number(data.flash_flood_susceptibility_pct) || 84.2;
+      state.currentFfsi = Number(data.flash_flood_susceptibility_pct) || 0;
+      try {
+        localStorage.setItem(`ecopulse_last_ffsi_${state.currentRegion ? state.currentRegion.id : "default"}`, JSON.stringify(data));
+      } catch (eCache) { /* ignore */ }
       updateFloodRiskDisplay();
 
       if (elements.metricCarbon && state.activeHazard === "flood") {
@@ -1611,7 +1634,23 @@
         elements.floodActionText.textContent = data.recommended_action;
       }
     } catch (e) {
-      state.currentFfsi = 84.2;
+      try {
+        const cachedRaw = localStorage.getItem(`ecopulse_last_ffsi_${state.currentRegion ? state.currentRegion.id : "default"}`);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          state.currentFfsi = Number(cached.flash_flood_susceptibility_pct) || 0;
+          if (elements.floodActionText) {
+            elements.floodActionText.textContent = `[Cached] ${cached.recommended_action || "Backend unreachable; displaying last verified reading."}`;
+          }
+        } else {
+          state.currentFfsi = 0;
+          if (elements.floodActionText) {
+            elements.floodActionText.textContent = "Backend unreachable — waiting for live telemetry response.";
+          }
+        }
+      } catch (e2) {
+        state.currentFfsi = 0;
+      }
       updateFloodRiskDisplay();
     }
   }

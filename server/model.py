@@ -342,9 +342,12 @@ class WildfireSegmenter :
     )->Dict [str ,Any ]:
         if bbox is not None and len (bbox )==4 :
             pre_img ,post_img ,meta =self .generate_scene_for_bbox (bbox ,region_name =region_name )
+            is_synthetic_scene = True
         elif pre_img is None or post_img is None :
             pre_img ,post_img ,meta =self .generate_demo_pair (preset )
+            is_synthetic_scene = True
         else :
+            is_synthetic_scene = False
             meta ={
             "title":"User Uploaded Multi-Spectral Scene",
             "preset":"custom",
@@ -354,17 +357,21 @@ class WildfireSegmenter :
 
         pair =np .stack ([pre_img ,post_img ],axis =0 )
 
-        if self ._tf_available and self ._model is not None :
+        # Only invoke the neural network when trained weights are actually loaded.
+        if self ._tf_available and self ._model is not None and self ._weights_loaded :
             batch =np .expand_dims (pair ,axis =0 )
             try :
                 raw_prob =self ._model .predict (batch ,verbose =0 )[0 ,...,0 ]
+                data_source = "spatiotemporal_unet_trained"
             except Exception as exc :
                 logger .warning ("TensorFlow predict exception (%s); fallback to spectral segmenter.",exc )
                 spectral_diff =(pre_img [...,1 ]-post_img [...,1 ])+(post_img [...,0 ]-pre_img [...,0 ])
                 raw_prob =1.0 /(1.0 +np .exp (-12.0 *(spectral_diff -0.22 )))
+                data_source = "algorithmic_spectral_fallback"
         else :
             spectral_diff =(pre_img [...,1 ]-post_img [...,1 ])+(post_img [...,0 ]-pre_img [...,0 ])
             raw_prob =1.0 /(1.0 +np .exp (-12.0 *(spectral_diff -0.22 )))
+            data_source = "algorithmic_spectral_fallback"
 
         binary_mask =(raw_prob >0.45 ).astype (np .float32 )
 
@@ -387,8 +394,6 @@ class WildfireSegmenter :
 
         if not meta .get ("is_land",True )or area_hectares ==0 :
             severity_level ="NONE - OPEN WATER (ZERO RISK)"
-        elif meta .get ("target_severity"):
-            severity_level =meta ["target_severity"]
         elif burned_ratio >=0.18 or high_severity >(0.07 *total_pixels ):
             severity_level ="CRITICAL - CATASTROPHIC CANOPY LOSS"
         elif burned_ratio >=0.08 :
@@ -402,6 +407,8 @@ class WildfireSegmenter :
         "title":meta ["title"],
         "preset":meta .get ("preset","global_scan"),
         "spatial_resolution":"10m (Sentinel-2 MSI)",
+        "data_source":data_source ,
+        "is_synthetic_scene":is_synthetic_scene ,
         "burned_area_hectares":area_hectares ,
         "burned_canopy_percentage":round (burned_ratio *100 ,2 ),
         "estimated_co2_kt":co2_emissions_kt ,
@@ -805,9 +812,12 @@ class FloodSegmenter :
     )->Dict [str ,Any ]:
         if bbox is not None and len (bbox )==4 :
             pre_img ,post_img ,meta =self .generate_scene_for_bbox (bbox ,region_name =region_name )
+            is_synthetic_scene = True
         elif pre_img is None or post_img is None :
             pre_img ,post_img ,meta =self .generate_demo_pair (preset )
+            is_synthetic_scene = True
         else :
+            is_synthetic_scene = False
             meta ={
             "title":"User Uploaded Multi-Spectral Flood Granule",
             "preset":"custom",
@@ -819,15 +829,19 @@ class FloodSegmenter :
 
         spectral_water_diff =(post_img [...,2 ]-pre_img [...,2 ])*1.6 +(pre_img [...,0 ]-post_img [...,0 ])*0.8
 
-        if self ._tf_available and self ._model is not None :
+        # Only invoke the neural network when trained weights are actually loaded.
+        if self ._tf_available and self ._model is not None and self ._weights_loaded :
             batch =np .expand_dims (pair ,axis =0 )
             try :
                 raw_prob =self ._model .predict (batch ,verbose =0 )[0 ,...,0 ]
+                data_source = "spatiotemporal_flood_unet_trained"
             except Exception as exc :
                 logger .warning ("TensorFlow predict exception (%s); fallback to algorithmic MNDWI segmenter.",exc )
                 raw_prob =1.0 /(1.0 +np .exp (-14.0 *(spectral_water_diff -0.18 )))
+                data_source = "algorithmic_sar_mndwi_fallback"
         else :
             raw_prob =1.0 /(1.0 +np .exp (-14.0 *(spectral_water_diff -0.18 )))
+            data_source = "algorithmic_sar_mndwi_fallback"
 
         binary_mask =(raw_prob >0.45 ).astype (np .uint8 )
 
@@ -858,10 +872,17 @@ class FloodSegmenter :
         mask_b64 =WildfireSegmenter ._mask_to_b64 (binary_mask )
         overlay_b64 =self ._create_flood_overlay_b64 (post_img ,binary_mask ,raw_prob )
 
+        # Compute real probability-based confidence instead of a hardcoded constant.
+        mean_margin = float(np.mean(np.abs(raw_prob - 0.5) * 2.0))
+        computed_conf_pct = round(max(50.0, min(99.5, 50.0 + mean_margin * 49.5)), 1)
+        conf_label = (
+            f"{computed_conf_pct}% (Trained U-Net probability margin)"
+            if data_source == "spatiotemporal_flood_unet_trained"
+            else f"{computed_conf_pct}% (Algorithmic SAR/MNDWI margin; untrained)"
+        )
+
         if not meta .get ("is_land",True )or area_hectares ==0 :
             severity_level ="NONE - OPEN WATER (ZERO RISK)"
-        elif meta .get ("target_severity"):
-            severity_level =meta ["target_severity"]
         elif flooded_ratio >=0.15 or high_depth >(0.07 *total_pixels ):
             severity_level ="CRITICAL - CATASTROPHIC FLASH INUNDATION"
         elif flooded_ratio >=0.08 :
@@ -875,6 +896,8 @@ class FloodSegmenter :
         "title":meta ["title"],
         "preset":meta .get ("preset","global_scan"),
         "spatial_resolution":"10m (Sentinel-2 MSI + Sentinel-1 SAR)",
+        "data_source":data_source ,
+        "is_synthetic_scene":is_synthetic_scene ,
         "inundated_area_hectares":area_hectares ,
         "inundated_percentage":round (flooded_ratio *100 ,2 ),
         "submerged_cropland_ha":submerged_cropland_ha ,
@@ -888,7 +911,7 @@ class FloodSegmenter :
         "sar_attenuation_db":sar_backscatter_drop_db ,
         "runoff_surge_factor":f"{water_expansion_ratio }x Baseline Channel",
         "flood_depth_index":"Severe Submersion (> 1.8m)"if flooded_ratio >0.20 else "Moderate Inundation",
-        "detection_confidence":"98.2% (Multi-Modal Optical + SAR Convergence)",
+        "detection_confidence":conf_label ,
         },
         "severity_breakdown":{
         "deep_inundation_pct":round (high_depth /total_pixels *100 ,1 ),

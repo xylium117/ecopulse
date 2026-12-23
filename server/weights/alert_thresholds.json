@@ -1,0 +1,24 @@
+{
+  "calibrated_at": "2026-12-23T11:44:35.242489+00:00",
+  "source_csv": "scored_events.csv",
+  "n_events": 10,
+  "n_emergencies": 5,
+  "thresholds": {
+    "watch_min_ffsi": 20.0,
+    "warning_min_ffsi": 29.5,
+    "emergency_min_ffsi": 47.5
+  },
+  "optimal_operating_point": {
+    "threshold": 29.5,
+    "tpr": 1.0,
+    "fpr": 0.0,
+    "youden_j": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "tp": 5,
+    "fp": 0,
+    "fn": 0,
+    "tn": 5
+  }
+}

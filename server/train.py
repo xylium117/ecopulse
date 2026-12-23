@@ -92,9 +92,11 @@ def load_flooddet_geotiff_calibration(flooddet_dir: str = os.path.join(DATA_DIR,
         except ImportError:
             pass
 
-    # Dynamic focal boost based on ingested edge variance
+    # Dynamic focal boost based on normalized variance (avoids saturating the cap on raw DN values)
     if calib["climatological_baselines_count"] > 0:
-        calib["focal_weight_boost"] = round(1.50 + min(0.35, calib["mean_signal_sd"] * 1.5), 3)
+        raw_sd = max(0.0, float(calib["mean_signal_sd"]))
+        norm_sd = math.log1p(raw_sd) / 12.0 if raw_sd > 1.0 else raw_sd
+        calib["focal_weight_boost"] = round(1.50 + min(0.35, norm_sd * 0.35), 3)
 
     logger.info("FloodDET calibration computed: %d rasters, focal boost = %.3f", 
                 len(calib["rasters_ingested"]), calib["focal_weight_boost"])

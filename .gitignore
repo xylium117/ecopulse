@@ -75,3 +75,4 @@ Thumbs.db
 *.pdf
 figures/
 live_eval_*.json
+*.tex

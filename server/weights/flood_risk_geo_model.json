@@ -1,0 +1,36 @@
+{
+  "model_type": "Geolocated Hydrological Ridge Model (Spatial Block CV)",
+  "trained_at": "2026-12-23T11:34:41.174376+00:00",
+  "source_csv": "geo_features.csv",
+  "n_samples": 10,
+  "n_basins": 10,
+  "feature_names": [
+    "gpm_imerg_precip_mm",
+    "s1_vv_drop_db",
+    "s2_mndwi_mean",
+    "s2_ndvi_mean",
+    "srtm_slope_deg",
+    "twi",
+    "hand_m",
+    "soil_moisture_pct",
+    "forest_loss_pct"
+  ],
+  "intercept": -0.002668,
+  "weights": {
+    "gpm_imerg_precip_mm": 0.000406,
+    "s1_vv_drop_db": -0.011415,
+    "s2_mndwi_mean": -0.027657,
+    "s2_ndvi_mean": -0.430399,
+    "srtm_slope_deg": -0.012372,
+    "twi": -0.001794,
+    "hand_m": 0.017566,
+    "soil_moisture_pct": 0.008173,
+    "forest_loss_pct": 0.001732
+  },
+  "validation_metrics": {
+    "spatial_cv_rmse": 0.24452,
+    "spatial_cv_mae": 0.20952,
+    "spatial_cv_r2": 0.0742
+  },
+  "status": "trained_geolocated"
+}

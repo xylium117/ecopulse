@@ -57,6 +57,16 @@ allow_headers =["*"],
 segmenter =WildfireSegmenter ()
 flood_segmenter =FloodSegmenter ()
 
+_RECENT_LATENCIES_MS: List[float] = []
+_LAST_FFSI: Optional[float] = None
+_MAX_LATENCY_SAMPLES = 50
+
+
+def _record_latency(elapsed_ms: float) -> None:
+    _RECENT_LATENCIES_MS.append(elapsed_ms)
+    if len(_RECENT_LATENCIES_MS) > _MAX_LATENCY_SAMPLES:
+        del _RECENT_LATENCIES_MS[0 : len(_RECENT_LATENCIES_MS) - _MAX_LATENCY_SAMPLES]
+
 class NDVIPoint (BaseModel ):
     date :str
     ndvi :float =Field (...,description ="Normalized Difference Vegetation Index [0, 1]")
@@ -112,11 +122,17 @@ class FlashFloodResponse (BaseModel ):
     mode :Optional [str ]="latest"
     date_window :Optional [Dict [str ,Any ]]=None
     is_land :Optional [bool ]=True
+    is_live :Optional [bool ]=None
+    data_source :Optional [str ]=None
+    cache_hit :Optional [bool ]=False
+    warnings :Optional [List [str ]]=None
 
 class WildfireInferenceResponse (BaseModel ):
     title :str
     preset :str
     spatial_resolution :str ="10m (Sentinel-2 MSI)"
+    data_source :Optional [str ]=None
+    is_synthetic_scene :Optional [bool ]=None
     inference_ms :float
     burned_area_hectares :float
     burned_canopy_percentage :float
@@ -134,6 +150,8 @@ class FloodInferenceResponse (BaseModel ):
     title :str
     preset :str
     spatial_resolution :str ="10m (Sentinel-2 MSI + Sentinel-1 SAR)"
+    data_source :Optional [str ]=None
+    is_synthetic_scene :Optional [bool ]=None
     inference_ms :float
     inundated_area_hectares :float
     inundated_percentage :float
@@ -185,32 +203,41 @@ lat_min :Optional [float ]=Query (default =None ),
 lon_max :Optional [float ]=Query (default =None ),
 lat_max :Optional [float ]=Query (default =None ),
 )->Dict [str ,Any ]:
-    now =time .time ()
-    stream_latency =28 +int ((now *10 )%11 )
+    global _LAST_FFSI
+    t0 = time.perf_counter()
+    alerts_now = gee_utils.get_planetary_alerts(hazard_mode="flood")
+    active_anomalies = len([a for a in alerts_now if a.get("severity") in ("CRITICAL", "HIGH")])
 
     if lon_min is not None and lat_min is not None and lon_max is not None and lat_max is not None :
-        center_lon =(lon_min +lon_max )/2.0
         center_lat =(lat_min +lat_max )/2.0
-        active_anomalies =max (2 ,int (abs (center_lon *3 +center_lat *7 )%38 ))
-        carbon_rate =round (max (0.4 ,abs (math .sin (center_lat /15.0 )*4.2 +(now %60 )*0.01 )),2 )
+        carbon_rate =round (max (0.4 ,abs (math .sin (center_lat /15.0 )*4.2 )),2 )
         flood_data =gee_utils .get_flash_flood_risk ([lon_min ,lat_min ,lon_max ,lat_max ])
-        flood_risk_score =flood_data .get ("flash_flood_susceptibility_pct",84.2 )
+        flood_risk_score =flood_data .get ("flash_flood_susceptibility_pct",0.0 )
+        _LAST_FFSI = flood_risk_score
+        is_live = bool(flood_data.get("is_live", False))
+        data_source = flood_data.get("data_source", "unknown")
     else :
-        active_anomalies =28 +int ((now /15 )%7 )
         carbon_rate =3.85
-        flood_risk_score =84.2
+        flood_risk_score =_LAST_FFSI if _LAST_FFSI is not None else 0.0
+        is_live = bool(gee_utils.get_ee_status().get("initialized", False))
+        data_source = "cached_session_metrics"
+
+    _record_latency((time.perf_counter() - t0) * 1000.0)
+    mean_latency = round(float(np.mean(_RECENT_LATENCIES_MS)), 1) if _RECENT_LATENCIES_MS else 0.0
 
     return {
     "spatial_resolution":"10m (Sentinel-2 MSI & Sentinel-1 SAR)",
     "segmentation_scope":"Dual Spatio-Temporal U-Net (Wildfire & Flood)",
-    "tile_stream_ms":stream_latency ,
-    "tile_stream_scope":"Global Multi-Spectral & SAR XYZ",
+    "tile_stream_ms":mean_latency ,
+    "tile_stream_scope":"Rolling Measured API Latency (ms)",
     "sensors":["Sentinel-2 MSI (10m)","Sentinel-1 SAR GRD (10m)","Landsat-8/9 OLI (30m)"],
     "coverage":"Global Multi-Hazard Planetary",
     "active_anomalies_flagged":active_anomalies ,
     "global_monitored_biomes":9 ,
     "carbon_flux_rate":carbon_rate ,
     "planetary_flood_risk_index":flood_risk_score ,
+    "is_live":is_live ,
+    "data_source":data_source ,
     "monitored_area_mha":4820.5 ,
     "live_telemetry_timestamp":time .strftime ("%Y-%m-%d %H:%M:%SZ",time .gmtime ()),
     }
@@ -402,6 +429,8 @@ file_post :Optional [UploadFile ]=File (default =None ,description ="Post-event 
     title =result ["title"],
     preset =result ["preset"],
     spatial_resolution =result .get ("spatial_resolution","10m (Sentinel-2 MSI)"),
+    data_source =result .get ("data_source"),
+    is_synthetic_scene =result .get ("is_synthetic_scene"),
     inference_ms =inference_ms ,
     burned_area_hectares =result ["burned_area_hectares"],
     burned_canopy_percentage =result ["burned_canopy_percentage"],
@@ -474,6 +503,8 @@ file_post :Optional [UploadFile ]=File (default =None ,description ="Post-flood 
     title =result ["title"],
     preset =result ["preset"],
     spatial_resolution =result .get ("spatial_resolution","10m (Sentinel-2 MSI + Sentinel-1 SAR)"),
+    data_source =result .get ("data_source"),
+    is_synthetic_scene =result .get ("is_synthetic_scene"),
     inference_ms =inference_ms ,
     inundated_area_hectares =result ["inundated_area_hectares"],
     inundated_percentage =result ["inundated_percentage"],
