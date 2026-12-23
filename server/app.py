@@ -108,6 +108,9 @@ class FlashFloodResponse (BaseModel ):
     inundation_depth_est_m :Optional [float ]=None
     catchment_concentration_time_hr :Optional [float ]=None
     model_engine :Optional [str ]=None
+    fusion_breakdown :Optional [Dict [str ,Any ]]=None
+    mode :Optional [str ]="latest"
+    date_window :Optional [Dict [str ,Any ]]=None
     is_land :Optional [bool ]=True
 
 class WildfireInferenceResponse (BaseModel ):
@@ -122,6 +125,8 @@ class WildfireInferenceResponse (BaseModel ):
     severity_breakdown :Dict [str ,float ]
     visuals :Dict [str ,str ]
     note :str
+    fused_ffsi :Optional [float ]=None
+    fused_risk_level :Optional [str ]=None
     bbox :Optional [List [float ]]=None
     geojson :Optional [Dict [str ,Any ]]=None
 
@@ -142,6 +147,8 @@ class FloodInferenceResponse (BaseModel ):
     severity_breakdown :Dict [str ,float ]
     visuals :Dict [str ,str ]
     note :str
+    fused_ffsi :Optional [float ]=None
+    fused_risk_level :Optional [str ]=None
     bbox :Optional [List [float ]]=None
     geojson :Optional [Dict [str ,Any ]]=None
 
@@ -273,12 +280,65 @@ lon_min :float =Query (...,description ="West bounding longitude"),
 lat_min :float =Query (...,description ="South bounding latitude"),
 lon_max :float =Query (...,description ="East bounding longitude"),
 lat_max :float =Query (...,description ="North bounding latitude"),
+start_date :Optional [str ]=Query (default =None ,description ="Optional event-replay start date (YYYY-MM-DD)"),
+end_date :Optional [str ]=Query (default =None ,description ="Optional event-replay end date (YYYY-MM-DD)"),
+mode :str =Query (default ="latest",description ="latest | event_replay"),
 ):
     if lon_min >=lon_max or lat_min >=lat_max :
         raise HTTPException (status_code =400 ,detail ="Invalid bounding box coordinates")
 
-    flood_risk_data =gee_utils .get_flash_flood_risk ([lon_min ,lat_min ,lon_max ,lat_max ])
+    flood_risk_data =gee_utils .get_flash_flood_risk (
+        [lon_min ,lat_min ,lon_max ,lat_max ],
+        start_date =start_date ,
+        end_date =end_date ,
+        mode =mode ,
+    )
     return FlashFloodResponse (**flood_risk_data )
+
+@app .get ("/api/flood/forecast")
+def get_flood_forecast (
+lon_min :float =Query (...,description ="West bounding longitude"),
+lat_min :float =Query (...,description ="South bounding latitude"),
+lon_max :float =Query (...,description ="East bounding longitude"),
+lat_max :float =Query (...,description ="North bounding latitude"),
+lead_hours :int =Query (default =24 ,ge =6 ,le =72 ,description ="Forecast lead window in hours (6, 24, 72)"),
+)->Dict [str ,Any ]:
+    """Short-range forecast mode using live Open-Meteo precipitation forecasts routed through FFSI."""
+    if lon_min >=lon_max or lat_min >=lat_max :
+        raise HTTPException (status_code =400 ,detail ="Invalid bounding box coordinates")
+
+    import json as _json
+    import urllib.request
+
+    center_lat = (lat_min + lat_max) / 2.0
+    center_lon = (lon_min + lon_max) / 2.0
+    forecast_url = (
+        f"https://api.open-meteo.com/v1/forecast?latitude={center_lat:.4f}"
+        f"&longitude={center_lon:.4f}&hourly=precipitation&forecast_days=4&timezone=UTC"
+    )
+    try:
+        with urllib.request.urlopen(forecast_url, timeout=12) as resp:
+            payload = _json.loads(resp.read().decode("utf-8"))
+        hourly = payload.get("hourly", {}).get("precipitation", [])[:lead_hours]
+        cum_precip_mm = round(float(sum(v for v in hourly if v is not None)), 2)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Forecast rainfall feed unavailable ({exc.__class__.__name__}); retry when Open-Meteo is reachable.",
+        ) from exc
+
+    assessment = gee_utils.get_flash_flood_risk(
+        [lon_min, lat_min, lon_max, lat_max],
+        mode=f"forecast_{lead_hours}h",
+        precipitation_override_mm=cum_precip_mm,
+    )
+    return {
+        "bbox": [lon_min, lat_min, lon_max, lat_max],
+        "lead_hours": lead_hours,
+        "forecast_source": "Open-Meteo GFS/ECMWF hourly precipitation",
+        "cumulative_forecast_precip_mm": cum_precip_mm,
+        "assessment": assessment,
+    }
 
 @app .get ("/api/alerts")
 def get_alerts (
@@ -398,6 +458,18 @@ file_post :Optional [UploadFile ]=File (default =None ,description ="Post-flood 
     )
     inference_ms =round ((time .perf_counter ()-start )*1000 ,2 )
 
+    target_bbox = result.get("bbox") or bbox
+    fused_ffsi = None
+    fused_risk_level = None
+    if target_bbox and len(target_bbox) == 4:
+        fused_risk = gee_utils.get_flash_flood_risk(
+            target_bbox,
+            segmentation_inundation_pct=result.get("inundated_percentage"),
+            segmentation_sar_drop_db=result.get("sar_backscatter_drop_db"),
+        )
+        fused_ffsi = fused_risk.get("flash_flood_susceptibility_pct")
+        fused_risk_level = fused_risk.get("risk_level")
+
     return FloodInferenceResponse (
     title =result ["title"],
     preset =result ["preset"],
@@ -414,7 +486,9 @@ file_post :Optional [UploadFile ]=File (default =None ,description ="Post-flood 
     severity_level =result .get ("severity_level","MEDIUM - MODERATE RIVER SWELL"),
     severity_breakdown =result ["severity_breakdown"],
     visuals =result ["visuals"],
-    note ="Spatio-temporal Flood U-Net with SAR backscatter & MNDWI water index delta gating.",
+    note ="Jointly fused Spatio-Temporal Flood U-Net/SAR segmenter + FFG/CREST + Ridge + Inundation2Depth.",
+    fused_ffsi =fused_ffsi ,
+    fused_risk_level =fused_risk_level ,
     bbox =result .get ("bbox"),
     geojson =result .get ("geojson"),
     )

@@ -1,0 +1,8 @@
+# <type>(<scope>): <short summary>
+#
+# Types: feat | fix | docs | refactor | test | chore
+# Example: feat(api): add joint 4-model fusion and forecast endpoint
+#
+# Body: explain what changed and why.
+#
+# Footer: optional issue/PR references.

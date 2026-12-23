@@ -58,3 +58,20 @@ htmlcov/
 .idea/
 .DS_Store
 Thumbs.db
+
+# LaTeX build cache & local paper artifacts
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.bbl
+*.blg
+*.nav
+*.snm
+*.vrb
+*.pdf
+figures/
+live_eval_*.json

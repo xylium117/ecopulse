@@ -527,9 +527,20 @@ class FloodSegmenter :
             logger .warning ("TensorFlow engine unavailable (%s) — using algorithmic SAR/MNDWI segmenter.",exc )
 
     def get_status (self )->Dict [str ,Any ]:
+        manifest_path = os.path.join(os.path.dirname(self.weights_path), "weights_manifest.json")
+        manifest_metrics = None
+        if os.path.exists(manifest_path):
+            try:
+                import json
+                with open(manifest_path, "r", encoding="utf-8") as f:
+                    manifest = json.load(f)
+                manifest_metrics = manifest.get("validation_metrics")
+            except Exception:
+                manifest_metrics = None
         return {
         "engine":"TensorFlow 2.x (Spatio-Temporal Flood U-Net)"if self ._tf_available else "Algorithmic SAR/MNDWI Segmenter",
         "weights_loaded":self ._weights_loaded ,
+        "validation_metrics":manifest_metrics ,
         "spatial_resolution":"10m Sentinel-2 MSI / 10m Sentinel-1 SAR (C-Band)",
         "input_resolution":f"{INPUT_SIZE }x{INPUT_SIZE }",
         "temporal_steps":TIME_STEPS ,

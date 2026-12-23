@@ -278,7 +278,24 @@ def flag_anomalies (series :List [Dict [str ,Any ]],z_threshold :float =2.0 )->L
         })
     return flagged
 
+HISTORICAL_EVENT_WINDOWS: Dict[str, Tuple[str, str]] = {
+    "nepal_koshi": ("2024-09-25", "2024-10-05"),
+    "india_gangetic": ("2024-09-27", "2024-10-08"),
+    "valencia_dana": ("2024-10-28", "2024-11-05"),
+    "bangladesh_delta": ("2024-08-20", "2024-09-02"),
+    "libya_derna": ("2023-09-09", "2023-09-16"),
+}
+
 def _load_flood_risk_model ()->Optional [Dict [str ,Any ]]:
+    # Prefer a geolocated model trained via server/train_geo_model.py when available.
+    geo_path =os .path .join (os .path .dirname (__file__ ),"weights","flood_risk_geo_model.json")
+    if os .path .exists (geo_path ):
+        try :
+            import json
+            with open (geo_path ,"r",encoding ="utf-8")as f :
+                return json .load (f )
+        except Exception :
+            pass
     model_path =os .path .join (os .path .dirname (__file__ ),"weights","flood_risk_model.json")
     if os .path .exists (model_path ):
         try :
@@ -390,18 +407,23 @@ def compute_flash_flood_guidance_engine(
     is_mediterranean: bool = False,
     is_arid_desert: bool = False,
     model_note: str = "Flash Flood Guidance (FFG) + CREST/EF5 Hydrological Engine",
+    segmentation_inundation_pct: Optional[float] = None,
+    segmentation_sar_drop_db: Optional[float] = None,
 ) -> Dict[str, Any]:
     wm_mm = max(80.0, min(240.0, 180.0 - (curve_number - 60.0) * 2.2))
     sat_frac = max(0.05, min(0.99, saturation_pct / 100.0))
     current_water_storage_mm = sat_frac * wm_mm
     soil_moisture_deficit_mm = max(0.0, wm_mm - current_water_storage_mm)
 
-    if saturation_pct > 75.0:
-        cn_adj = min(98.0, curve_number * 1.25 / (1.0 + 0.0025 * curve_number))
-    elif saturation_pct < 35.0:
-        cn_adj = max(30.0, curve_number * 0.45 / (1.0 - 0.0055 * curve_number))
+    # Smooth continuous AMC curve-number adjustment (avoids abrupt step cliffs at 35% / 75%)
+    cn_dry = max(30.0, curve_number * 0.45 / (1.0 - 0.0055 * curve_number))
+    cn_wet = min(98.0, curve_number * 1.25 / (1.0 + 0.0025 * curve_number))
+    if saturation_pct >= 50.0:
+        t = min(1.0, (saturation_pct - 50.0) / 35.0)
+        cn_adj = curve_number + t * (cn_wet - curve_number)
     else:
-        cn_adj = curve_number
+        t = min(1.0, (50.0 - saturation_pct) / 40.0)
+        cn_adj = curve_number - t * (curve_number - cn_dry)
 
     s_retention = (25400.0 / cn_adj) - 254.0
     ia = 0.20 * s_retention
@@ -469,29 +491,70 @@ def compute_flash_flood_guidance_engine(
     if _FLOOD_MODEL is None:
         _FLOOD_MODEL = _load_flood_risk_model()
 
+    depth_score = float(np.clip((inundation_depth_m / 3.5) * 100.0, 0.0, 100.0))
+    has_seg = segmentation_inundation_pct is not None
+    seg_score: Optional[float] = None
+    if has_seg:
+        sar_drop_mag = abs(float(segmentation_sar_drop_db)) if segmentation_sar_drop_db is not None else 0.0
+        seg_score = float(np.clip(float(segmentation_inundation_pct) * 2.4 + sar_drop_mag * 3.0, 0.0, 100.0))
+
+    calibrated_score: Optional[float] = None
     if _FLOOD_MODEL and "weights" in _FLOOD_MODEL:
         w = _FLOOD_MODEL["weights"]
         intercept = _FLOOD_MODEL.get("intercept", 0.0)
-        pred_prob = intercept + (
-            w.get("Deforestation", 0.0056) * (defor_factor * 10.0) +
-            w.get("MonsoonIntensity", 0.0056) * monsoon_intensity +
-            w.get("TopographyDrainage", 0.0056) * ((twi / 18.0) * 10.0) +
-            w.get("Urbanization", 0.0056) * ((cn_adj / 100.0) * 10.0) +
-            w.get("ClimateChange", 0.0056) * 5.5 +
-            w.get("Siltation", 0.0056) * 5.0 +
-            w.get("Landslides", 0.0056) * (7.5 if is_himalayan else 3.5)
+        # Populate the 7 physically mapped covariates and impute the remaining 13 unmeasured
+        # S4E5 features at the dataset neutral mean (5.0) instead of implicit 0.0, which
+        # previously collapsed pred_prob below the clipping floor (5.0).
+        ridge_features = {
+            "Deforestation": defor_factor * 10.0,
+            "MonsoonIntensity": monsoon_intensity,
+            "TopographyDrainage": (twi / 18.0) * 10.0,
+            "Urbanization": (cn_adj / 100.0) * 10.0,
+            "ClimateChange": 5.5,
+            "Siltation": 5.0,
+            "Landslides": 7.5 if is_himalayan else 3.5,
+        }
+        pred_prob = intercept + sum(
+            weight * ridge_features.get(feat, 5.0) for feat, weight in w.items()
         )
-        calibrated_score = float(np.clip((pred_prob - 0.45) * 120.0 + saturation_pct * 0.45, 5.0, 98.0))
-        ffsi = round(0.65 * ffsi_raw + 0.35 * calibrated_score, 1)
-        if "Live Google Earth Engine" in model_note:
-            final_note = f"{model_note} + Flash Flood Guidance (FFG) Engine"
+        calibrated_score = float(np.clip((pred_prob - 0.35) * 200.0 + saturation_pct * 0.30, 5.0, 98.0))
+        if has_seg and seg_score is not None:
+            weights_used = {"ffg": 0.50, "ridge": 0.25, "depth": 0.15, "segmentation": 0.10}
+            ffsi = round(
+                weights_used["ffg"] * ffsi_raw
+                + weights_used["ridge"] * calibrated_score
+                + weights_used["depth"] * depth_score
+                + weights_used["segmentation"] * seg_score,
+                1,
+            )
+            fusion_tag = "Joint Fused (FFG + Ridge + Inundation2Depth + Bi-Temporal SAR/MNDWI)"
         else:
-            final_note = f"Flash Flood Guidance (FFG) + CREST/EF5 Core (R2={_FLOOD_MODEL.get('r2_score', 0.84)})"
+            weights_used = {"ffg": 0.55, "ridge": 0.28, "depth": 0.17, "segmentation": 0.00}
+            ffsi = round(
+                weights_used["ffg"] * ffsi_raw
+                + weights_used["ridge"] * calibrated_score
+                + weights_used["depth"] * depth_score,
+                1,
+            )
+            fusion_tag = "Joint Fused (FFG + Ridge + Inundation2Depth)"
+        if "Live Google Earth Engine" in model_note:
+            final_note = f"{model_note} + {fusion_tag}"
+        else:
+            final_note = f"{fusion_tag} (R2={_FLOOD_MODEL.get('r2_score', 0.84)})"
     else:
-        ffsi = round(ffsi_raw, 1)
+        weights_used = {"ffg": 0.75, "ridge": 0.00, "depth": 0.25, "segmentation": 0.00}
+        ffsi = round(0.75 * ffsi_raw + 0.25 * depth_score, 1)
         final_note = model_note
 
     ffsi = float(np.clip(ffsi, 5.0, 100.0))
+
+    fusion_breakdown = {
+        "ffg_raw_score": round(float(ffsi_raw), 2),
+        "ridge_score": round(calibrated_score, 2) if calibrated_score is not None else None,
+        "depth_score": round(depth_score, 2),
+        "segmentation_score": round(seg_score, 2) if seg_score is not None else None,
+        "weights": weights_used,
+    }
 
     if ffsi >= 78.0 or flash_flood_threat_mm > 35.0:
         flood_class = "Flash Flood Emergency"
@@ -528,11 +591,20 @@ def compute_flash_flood_guidance_engine(
         "catchment_concentration_time_hr": round(tc_effective_hr, 2),
         "is_land": True,
         "model_engine": final_note,
+        "fusion_breakdown": fusion_breakdown,
         "recommended_action": action,
         "assessed_at": datetime.now(timezone.utc).isoformat(),
     }
 
-def get_flash_flood_risk(bbox: List[float]) -> Dict[str, Any]:
+def get_flash_flood_risk(
+    bbox: List[float],
+    segmentation_inundation_pct: Optional[float] = None,
+    segmentation_sar_drop_db: Optional[float] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    mode: str = "latest",
+    precipitation_override_mm: Optional[float] = None,
+) -> Dict[str, Any]:
     center_lon = (bbox[0] + bbox[2]) / 2
     center_lat = (bbox[1] + bbox[3]) / 2
 
@@ -615,37 +687,68 @@ def get_flash_flood_risk(bbox: List[float]) -> Dict[str, Any]:
         try:
             import ee
             aoi = ee.Geometry.Rectangle(bbox)
-            s2_col = (
+            s2_base = (
                 ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED")
                 .filterBounds(aoi)
                 .filter(ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", 45))
-                .limit(5)
-                .median()
             )
-            mndwi = s2_col.normalizedDifference(["B3", "B11"]).rename("MNDWI")
-            s1_col = (
+            s1_base = (
                 ee.ImageCollection("COPERNICUS/S1_GRD")
                 .filterBounds(aoi)
                 .filter(ee.Filter.listContains("transmitterReceiverPolarisation", "VV"))
                 .filter(ee.Filter.eq("instrumentMode", "IW"))
                 .select("VV")
-                .limit(5)
-                .median()
             )
+            if start_date and end_date:
+                s2_base = s2_base.filterDate(start_date, end_date)
+                s1_base = s1_base.filterDate(start_date, end_date)
+            s2_col = s2_base.limit(5).median()
+            mndwi = s2_col.normalizedDifference(["B3", "B11"]).rename("MNDWI")
+            s1_col = s1_base.limit(5).median()
             stats_s2 = mndwi.reduceRegion(reducer=ee.Reducer.mean(), geometry=aoi, scale=250, maxPixels=1e7).getInfo()
             stats_s1 = s1_col.reduceRegion(reducer=ee.Reducer.mean(), geometry=aoi, scale=250, maxPixels=1e7).getInfo()
+
+            # Optional GPM IMERG cumulative rainfall reduction for event-replay windows
+            if start_date and end_date:
+                try:
+                    imerg_col = (
+                        ee.ImageCollection("NASA/GPM_L3/IMERG_V07")
+                        .filterBounds(aoi)
+                        .filterDate(start_date, end_date)
+                        .select("precipitation")
+                    )
+                    imerg_sum = imerg_col.sum().multiply(0.5)  # mm/hr * 0.5 hr half-hourly granules
+                    stats_rain = imerg_sum.reduceRegion(
+                        reducer=ee.Reducer.mean(), geometry=aoi, scale=10000, maxPixels=1e6
+                    ).getInfo()
+                    if stats_rain and stats_rain.get("precipitation") is not None:
+                        precip_anomaly = round(float(stats_rain["precipitation"]), 1)
+                except Exception as rain_exc:
+                    logger.debug("GPM IMERG window reduction skipped: %s", rain_exc)
 
             if stats_s2 and stats_s2.get("MNDWI") is not None:
                 gee_mndwi = float(stats_s2["MNDWI"])
                 gee_sar_vv = float(stats_s1.get("VV", -14.0)) if stats_s1 and stats_s1.get("VV") is not None else -14.0
-                sat_optical = float(np.clip((gee_mndwi + 0.5) * 85.0, 10.0, 98.0))
-                sat_sar = float(np.clip((-gee_sar_vv - 8.0) * 12.0, 10.0, 98.0))
-                saturation = round(0.55 * sat_optical + 0.45 * sat_sar, 1)
-                model_note = "Live Google Earth Engine (GPM IMERG + Sentinel SAR/MSI)"
+                # Rescale basin-mean MNDWI across vegetated-to-inundated range [-0.55, 0.25]
+                sat_optical = float(np.clip(((gee_mndwi + 0.55) / 0.80) * 100.0, 15.0, 98.0))
+                # Rescale C-band SAR VV backscatter across dry-to-specular-water range [-6, -20] dB
+                sat_sar = float(np.clip(((-gee_sar_vv - 6.0) / 14.0) * 100.0, 15.0, 98.0))
+                gee_sat = 0.50 * sat_optical + 0.50 * sat_sar
+                # Blend live orbital proxy with regional hydrological soil-moisture prior so canopy cover does not mask saturation
+                saturation = round(0.55 * gee_sat + 0.45 * saturation, 1)
+                if segmentation_inundation_pct is None:
+                    # Derive lightweight surface-water anomaly proxy directly from live SAR/MNDWI when FloodSegmenter output is not passed in
+                    segmentation_inundation_pct = round(float(np.clip(max(0.0, (gee_mndwi + 0.35) * 45.0), 0.0, 65.0)), 2)
+                    segmentation_sar_drop_db = round(float(np.clip(gee_sar_vv + 10.0, -14.0, 0.0)), 2)
+                window_tag = f" [event_replay {start_date}..{end_date}]" if (start_date and end_date) else ""
+                model_note = f"Live Google Earth Engine (GPM IMERG + Sentinel SAR/MSI){window_tag}"
         except Exception as exc:
             logger.debug("Live GEE flood reduction fallback: %s", exc)
 
-    return compute_flash_flood_guidance_engine(
+    if precipitation_override_mm is not None:
+        precip_anomaly = max(0.0, float(precipitation_override_mm))
+
+    result = compute_flash_flood_guidance_engine(
         precipitation_mm=precip_anomaly,
         saturation_pct=saturation,
         curve_number=runoff_cn,
@@ -656,7 +759,12 @@ def get_flash_flood_risk(bbox: List[float]) -> Dict[str, Any]:
         is_mediterranean=is_mediterranean,
         is_arid_desert=is_arid_desert,
         model_note=model_note,
+        segmentation_inundation_pct=segmentation_inundation_pct,
+        segmentation_sar_drop_db=segmentation_sar_drop_db,
     )
+    result["mode"] = mode
+    result["date_window"] = {"start_date": start_date, "end_date": end_date} if (start_date and end_date) else None
+    return result
 
 def get_planetary_alerts (
 bbox :Optional [List [float ]]=None ,
