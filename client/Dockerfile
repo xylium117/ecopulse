@@ -1,4 +1,4 @@
-FROM nginx:1.27-alpine
+FROM nginx:1.31-alpine
 
 COPY client/nginx.conf /etc/nginx/conf.d/default.conf
 COPY client/ /usr/share/nginx/html/
