@@ -2,7 +2,7 @@
 
 # ECOPULSE
 
-**A Multi-Source Hydrological Ensemble & Spatio-Temporal Earth Observation Framework for Flash Flood Risk Intelligence**
+**A Multi-Sensor Hydrological Estimator & Spatio-Temporal Earth Observation Framework for Flash Flood Risk Intelligence**
 
 [![CI](https://github.com/xylium117/ecopulse/actions/workflows/ci.yml/badge.svg)](https://github.com/xylium117/ecopulse/actions/workflows/ci.yml)
 [![Deploy](https://github.com/xylium117/ecopulse/actions/workflows/deploy-gh-pages.yml/badge.svg)](https://github.com/xylium117/ecopulse/actions/workflows/deploy-gh-pages.yml)
@@ -37,7 +37,7 @@
 
 **EcoPulse** is a multi-source hydrological risk intelligence and spatio-temporal remote sensing system built with a **FastAPI + Google Earth Engine (GEE) backend** (`server/`) and an interactive **2D/3D geospatial dashboard** (`client/`).
 
-Flash floods develop rapidly in steep or saturated catchments where sparse river gauges and static empirical runoff tables fail to capture local terrain, antecedent soil moisture, and cloud-obscured surface water expansion. EcoPulse addresses this by fusing live **Google Earth Engine** satellite observations—**Sentinel-1 C-Band SAR**, **Sentinel-2 MSI**, **GPM IMERG V07**, **ERA5-Land**, **SRTM 30 m DEM**, **ESA WorldCover v200**, and **Hansen Global Forest Change**—into the **EcoPulse Multi-Source Hydrological Ensemble (EMHE)** and a bi-temporal **ConvLSTM2D U-Net** inundation segmenter.
+Flash floods develop rapidly in steep or saturated catchments where sparse river gauges and static empirical runoff tables fail to capture local terrain, antecedent soil moisture, and cloud-obscured surface water expansion. EcoPulse addresses this by fusing live **Google Earth Engine** satellite observations—**Sentinel-1 C-Band SAR**, **Sentinel-2 MSI**, **GPM IMERG V07**, **ERA5-Land**, **SRTM 30 m DEM**, **ESA WorldCover v200**, and **Hansen Global Forest Change**—into the **EcoPulse Multi-Sensor Hydrological Estimator (EMHE)** and a bi-temporal **ConvLSTM2D U-Net** inundation segmenter.
 
 ---
 
@@ -53,7 +53,7 @@ Flash floods develop rapidly in steep or saturated catchments where sparse river
 
 ## 3. Core Capabilities
 
-- **EcoPulse Multi-Source Hydrological Ensemble (EMHE)**:
+- **EcoPulse Multi-Sensor Hydrological Estimator (EMHE)**:
   - **FFG-CREST Core (50%)**: Continuous Antecedent Moisture Condition (AMC) Curve Number scaling, Flash Flood Guidance (6 h FFG) deficit, and excess runoff.
   - **Geo-Ridge-Int (25%)**: Standardized L2-regularized Ridge regression with 4 physical interaction terms (`P × SM`, `P × TWI`, `P × max(0, −Δσ⁰)`, `SM × MNDWI`) trained on 98 Global Flood Database events.
   - **Depth Estimator / HIDE (15%)**: Hydrodynamic inundation depth estimation from runoff, HAND, slope, and deforestation.
@@ -148,7 +148,7 @@ Evaluated on **10 live-GEE basins** with identical satellite covariates across a
 
 | Rank | Model Architecture | KGE | NSE | RMSE | ROC-AUC | F1 | FAR |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **#1** | **EcoPulse Multi-Source Ensemble (EMHE)** | **0.835** | **0.715** | **13.57** | **1.000** | **0.889** | **0.000** |
+| **#1** | **EcoPulse Multi-Sensor Hydrological Estimator (EMHE)** | **0.835** | **0.715** | **13.57** | **1.000** | **0.889** | **0.000** |
 | #2 | USDA SCS-CN Empirical (NEH-4) | 0.639 | 0.203 | 22.68 | 1.000 | 0.889 | 0.000 |
 | #3 | TOPMODEL Topographic Wetness | 0.592 | 0.462 | 18.64 | 1.000 | 0.667 | 0.500 |
 | #4 | Green-Ampt Physical Infiltration | 0.514 | -0.410 | 30.17 | 1.000 | 0.571 | 0.000 |

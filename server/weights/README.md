@@ -1,13 +1,13 @@
 # Machine Learning Weights & Parametric Artifacts
 
-This directory stores the trained neural network weights, TFLite runtime artifacts, and calibrated hydrological model parameters for the **EcoPulse Multi-Source Hydrological Ensemble (EMHE)**.
+This directory stores the trained neural network weights, TFLite runtime artifacts, and calibrated hydrological model parameters for the **EcoPulse Multi-Sensor Hydrological Estimator (EMHE)**.
 
 ## Active Artifacts
 
 | Artifact | Component | Format | Description |
 | :--- | :--- | :--- | :--- |
 | `flood_risk_geo_model.json` | Geo-Ridge-Int (25%) | JSON | Standardized L2-regularized polynomial Ridge regressor (`λ = 0.05`, 9 base GEE covariates + 4 physical interactions) trained on 98 geolocated Global Flood Database events (`Spatial CV R² = 0.6629`, `RMSE = 0.13691`). |
-| `inundation2depth_model.json` | Depth Estimator / HIDE (15%) | JSON | Hydrodynamic inundation depth estimator mapping runoff, HAND, slope, deforestation, and precipitation intensity to estimated flood depth (m). |
+| `inundation2depth_model.json` | Depth Estimator / HIDE (15%) | JSON | Hydrodynamic inundation depth estimator (currently calibrated on 25,000 synthetic uniform proxy samples; `is_synthetic_calibration: true`, not gauge-calibrated). |
 | `alert_thresholds.json` | Alert Calibration | JSON | Out-of-fold Spatial Block CV ROC / Youden's $J$ calibrated thresholds (`Watch >= 42.5`, `Warning >= 57.5`, `Emergency >= 75.5`, `J = 0.8434`, `F1 = 0.915`). |
 | `weights_manifest.json` | Metadata Registry | JSON | Tracks active weights, datasets, and held-out validation metrics. |
 | `unet_flood.weights.h5` | ConvLSTM2D U-Net | Keras 3 HDF5 | Trained bi-temporal flood segmentation weights (excluded from git via `.gitignore` due to size). |

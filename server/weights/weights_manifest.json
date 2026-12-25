@@ -11,7 +11,7 @@
     "alert_thresholds": "alert_thresholds.json",
     "unet_flood_weights": "unet_flood.weights.h5"
   },
-  "updated_at": "2026-12-25T10:20:00+00:00",
+  "updated_at": "2026-12-25T12:26:50.948455+00:00",
   "status": "Active geolocated fusion weights; U-Net weights evaluated separately via server/train.py.",
   "unet_flood_weights": "unet_flood.weights.h5",
   "unet_trained_at": "2026-12-25T11:28:49.579643+00:00",
@@ -26,5 +26,17 @@
     "n_train": 321,
     "n_val": 95,
     "n_test": 30
-  }
+  },
+  "geo_ridge_model": "geo.json",
+  "geo_model_source_csv": "geo_features_120.csv",
+  "geo_model_n_samples": 98,
+  "geo_model_uses_interactions": true,
+  "geo_model_cv_metrics": {
+    "spatial_cv_rmse": 0.13691,
+    "spatial_cv_mae": 0.09986,
+    "spatial_cv_r2": 0.6629
+  },
+  "alert_thresholds": "cal.json",
+  "alert_thresholds_source_csv": "geo_features_120.csv",
+  "alert_thresholds_uses_interactions": true
 }

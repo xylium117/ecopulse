@@ -439,7 +439,7 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
     7 classic traditional hydrological models.
     """
     models = {
-        "ecopulse_multi_sensor_ml": {"name": "EcoPulse Multi-Source Ensemble (EMHE)", "telemetry_dims": 6},
+        "ecopulse_multi_sensor_ml": {"name": "EcoPulse Multi-Sensor Hydrological Estimator (EMHE)", "telemetry_dims": 6},
         "usda_scs_cn": {"name": "USDA SCS-CN Empirical (NEH-4)", "instance": SCSCNHydrologicalModel(), "telemetry_dims": 3},
         "topmodel_saturation": {"name": "TOPMODEL Topographic Wetness", "instance": TOPMODELHydrologicalModel(), "telemetry_dims": 4},
         "green_ampt_infil": {"name": "Green-Ampt Physical Infiltration", "instance": GreenAmptInfiltrationModel(), "telemetry_dims": 4},
@@ -779,7 +779,7 @@ def generate_benchmark_txt_report(results: Dict[str, Any], output_path: str) -> 
 
     lines = [
         "=" * 105,
-        "   ECOPULSE MULTI-SOURCE HYDROLOGICAL ENSEMBLE (EMHE) vs. 7 TRADITIONAL HYDROLOGICAL MODELS",
+        "   ECOPULSE MULTI-SENSOR HYDROLOGICAL ESTIMATOR (EMHE) vs. 7 TRADITIONAL HYDROLOGICAL MODELS",
         "                      COMPREHENSIVE TELEMETRY BENCHMARK & TEST REPORT",
         "=" * 105,
         f"Assessed At       : {timestamp} (UTC)",
@@ -792,7 +792,7 @@ def generate_benchmark_txt_report(results: Dict[str, Any], output_path: str) -> 
         "---------------------------------------------------------------------------------------------------------",
         " 1. EXECUTIVE SUMMARY & MODEL ARCHITECTURE COMPARISON",
         "---------------------------------------------------------------------------------------------------------",
-        "  MODEL 1: EcoPulse Multi-Source Hydrological Ensemble (EMHE)",
+        "  MODEL 1: EcoPulse Multi-Sensor Hydrological Estimator (EMHE)",
         "    - Ingestion: Sentinel-1 SAR (30-day Pre/Post VV Delta) + Sentinel-2 MNDWI + GPM IMERG + ERA5 + SRTM/WorldCover/Hansen",
         f"    - Mathematical Basis: 4-Component Ensemble (FFG-CREST 50% + {geo_desc} 25% + HIDE 15% + SAR-Optical Seg. 10%)",
         "    - Output Telemetry: Dynamic Flash Flood Susceptibility Index (FFSI, 0-100), Soil Saturation %, CN Runoff",
@@ -945,7 +945,7 @@ class TestHydrologicalModelsSuite:
         assert os.path.getsize(self.report_path) > 2000, "Report file is unexpectedly small"
         with open(self.report_path, "r", encoding="utf-8") as f:
             content = f.read()
-        assert "ECOPULSE MULTI-SOURCE HYDROLOGICAL ENSEMBLE" in content
+        assert "ECOPULSE MULTI-SENSOR HYDROLOGICAL ESTIMATOR" in content
         assert "TOPMODEL" in content
         assert "Green-Ampt" in content
         assert "Snyder Synthetic Unit Hydrograph" in content

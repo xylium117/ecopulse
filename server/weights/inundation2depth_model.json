@@ -24,5 +24,8 @@
   "max_calibrated_depth_m": 5.5,
   "r2_score": 0.9843,
   "rmse_meters": 0.0951,
+  "training_data_provenance": "synthetic_uniform_calibrated_proxy",
+  "is_synthetic_calibration": true,
+  "operational_status": "research_proxy_not_gauge_calibrated",
   "status": "trained_active"
 }

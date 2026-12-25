@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import collections
 import io
 import logging
 import math
 import os
+import threading
 import time
 from datetime import date
 from typing import Any ,Dict ,List ,Optional
@@ -118,6 +120,9 @@ class FlashFloodResponse (BaseModel ):
     data_source :Optional [str ]=None
     cache_hit :Optional [bool ]=False
     warnings :Optional [List [str ]]=None
+    missing_feeds :Optional [List [str ]]=None
+    data_completeness_pct :Optional [float ]=None
+    prior_fallback_used :Optional [bool ]=None
 
 class WildfireInferenceResponse (BaseModel ):
     title :str
@@ -187,6 +192,7 @@ def get_config ()->Dict [str ,Any ]:
     "mapbox_token_configured":has_mapbox ,
     "mapbox_token":os .environ .get ("MAPBOX_TOKEN")if has_mapbox else None ,
     "api_version":"1.1.0",
+    "tile_layer_source":"procedural_synthetic_preview",
     "supported_hazards":["wildfire","deforestation","flash_flood","inundation","drought"],
     }
 
@@ -486,10 +492,18 @@ file_post :Optional [UploadFile ]=File (default =None ,description ="Post-flood 
     inference_ms =round ((time .perf_counter ()-start )*1000 ,2 )
 
     target_bbox = result.get("bbox") or bbox
+    is_synthetic = bool(result.get("is_synthetic_scene", False))
     fused_ffsi = None
     fused_risk_level = None
     fused_breakdown = None
-    if target_bbox and len(target_bbox) == 4:
+    fusion_note = (
+        "EcoPulse Multi-Sensor Hydrological Estimator (EMHE): FFG-CREST (50%), Geo-Ridge-Int (25%), HIDE (15%), and Bi-Temporal SAR-Optical Segmentation (10%)."
+    )
+    if is_synthetic:
+        fusion_note = (
+            "Synthetic/demo scene segmented; EMHE fusion skipped to prevent circular feedback on synthetic pixels."
+        )
+    elif target_bbox and len(target_bbox) == 4:
         ds_raw = str(result.get("data_source") or "")
         seg_src = "unet_tflite" if "tflite" in ds_raw else ("unet_keras" if "trained" in ds_raw else "algorithmic_sar_mndwi")
         fused_risk = gee_utils.get_flash_flood_risk(
@@ -520,7 +534,7 @@ file_post :Optional [UploadFile ]=File (default =None ,description ="Post-flood 
     severity_level =result .get ("severity_level","MEDIUM - MODERATE RIVER SWELL"),
     severity_breakdown =result ["severity_breakdown"],
     visuals =result ["visuals"],
-    note ="EcoPulse Multi-Source Hydrological Ensemble (EMHE): FFG-CREST (50%), Geo-Ridge-Int (25%), HIDE (15%), and Bi-Temporal SAR-Optical Segmentation (10%).",
+    note =fusion_note ,
     fused_ffsi =fused_ffsi ,
     fused_risk_level =fused_risk_level ,
     fusion_breakdown =fused_breakdown ,
@@ -528,14 +542,38 @@ file_post :Optional [UploadFile ]=File (default =None ,description ="Post-flood 
     geojson =result .get ("geojson"),
     )
 
-_TILE_CACHE :Dict [str ,bytes ]={}
+_TILE_CACHE_MAX_ITEMS = 512
+_TILE_CACHE: "collections.OrderedDict[str, bytes]" = collections.OrderedDict()
+_TILE_CACHE_LOCK = threading.Lock()
+_TILE_HEADERS = {
+    "X-EcoPulse-Tile-Source": "procedural-synthetic-preview",
+    "X-EcoPulse-Live-Satellite": "false",
+    "Cache-Control": "public, max-age=300",
+}
+
+
+def _tile_cache_get(key: str) -> Optional[bytes]:
+    with _TILE_CACHE_LOCK:
+        val = _TILE_CACHE.get(key)
+        if val is not None:
+            _TILE_CACHE.move_to_end(key)
+        return val
+
+
+def _tile_cache_set(key: str, val: bytes) -> None:
+    with _TILE_CACHE_LOCK:
+        _TILE_CACHE[key] = val
+        _TILE_CACHE.move_to_end(key)
+        while len(_TILE_CACHE) > _TILE_CACHE_MAX_ITEMS:
+            _TILE_CACHE.popitem(last=False)
+
 
 @app .get ("/api/tiles/{layer}/{z}/{x}/{y}.png")
 def get_layer_tile (layer :str ,z :int ,x :int ,y :int ):
     cache_key =f"{layer }/{z }/{x }/{y }"
-    cached =_TILE_CACHE .get (cache_key )
+    cached =_tile_cache_get (cache_key )
     if cached is not None :
-        return Response (content =cached ,media_type ="image/png")
+        return Response (content =cached ,media_type ="image/png",headers =_TILE_HEADERS )
 
     try :
         tile =mercantile .Tile (x =x ,y =y ,z =z )
@@ -544,8 +582,8 @@ def get_layer_tile (layer :str ,z :int ,x :int ,y :int ):
         raise HTTPException (status_code =400 ,detail =f"Invalid tile XYZ coordinates: {exc }")from exc
 
     png_bytes =gee_utils .render_heatmap_tile (bounds ,z ,layer_type =layer )
-    _TILE_CACHE [cache_key ]=png_bytes
-    return Response (content =png_bytes ,media_type ="image/png")
+    _tile_cache_set (cache_key ,png_bytes )
+    return Response (content =png_bytes ,media_type ="image/png",headers =_TILE_HEADERS )
 
 @app .get ("/api/tiles/{z}/{x}/{y}.png")
 def get_default_tile (z :int ,x :int ,y :int ):

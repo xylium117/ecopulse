@@ -595,7 +595,7 @@ def compute_flash_flood_guidance_engine(
                 + weights_used["segmentation"] * seg_score,
                 1,
             )
-            fusion_tag = "EcoPulse Multi-Source Hydrological Ensemble (EMHE: FFG-CREST + Geo-Ridge-Int + HIDE + SAR-Optical Seg.)"
+            fusion_tag = "EcoPulse Multi-Sensor Hydrological Estimator (EMHE: FFG-CREST + Geo-Ridge-Int + HIDE + SAR-Optical Seg.)"
         else:
             weights_used = {"ffg": 0.55, "ridge": 0.28, "depth": 0.17, "segmentation": 0.00}
             ffsi = round(
@@ -604,7 +604,7 @@ def compute_flash_flood_guidance_engine(
                 + weights_used["depth"] * depth_score,
                 1,
             )
-            fusion_tag = "EcoPulse Multi-Source Hydrological Ensemble (EMHE: FFG-CREST + Geo-Ridge-Int + HIDE)"
+            fusion_tag = "EcoPulse Multi-Sensor Hydrological Estimator (EMHE: FFG-CREST + Geo-Ridge-Int + HIDE)"
         cv_r2 = (_FLOOD_MODEL.get("validation_metrics") or {}).get("spatial_cv_r2")
         if "Live Google Earth Engine" in model_note:
             final_note = f"{model_note} | {fusion_tag}"

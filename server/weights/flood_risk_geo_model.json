@@ -1,12 +1,12 @@
 {
-  "model_type": "Geolocated Standardized Ridge (Spatial Block CV)",
-  "trained_at": "2026-12-25T11:08:57.112490+00:00",
-  "source_csv": "geo_features.csv",
-  "n_samples": 209,
-  "n_basins": 209,
+  "model_type": "Geolocated Standardized Ridge + Interactions (Spatial Block CV)",
+  "trained_at": "2026-12-25T11:59:40.840933+00:00",
+  "source_csv": "geo_features_120.csv",
+  "n_samples": 98,
+  "n_basins": 98,
   "standardized": true,
-  "uses_interactions": false,
-  "best_lambda": 25.0,
+  "uses_interactions": true,
+  "best_lambda": 0.05,
   "feature_names": [
     "gpm_imerg_precip_mm",
     "s1_vv_drop_db",
@@ -16,64 +16,80 @@
     "twi",
     "hand_m",
     "soil_moisture_pct",
-    "forest_loss_pct"
+    "forest_loss_pct",
+    "precip_x_soil_moisture",
+    "precip_x_twi",
+    "precip_x_neg_sar_delta",
+    "soil_x_mndwi"
   ],
   "feature_means": {
-    "gpm_imerg_precip_mm": 84.196507,
-    "s1_vv_drop_db": 0.108459,
-    "s2_mndwi_mean": -0.229811,
-    "s2_ndvi_mean": 0.291875,
-    "srtm_slope_deg": 1.702584,
-    "twi": 15.023397,
-    "hand_m": 2.575311,
-    "soil_moisture_pct": 76.105311,
-    "forest_loss_pct": 16.102727
+    "gpm_imerg_precip_mm": 104.822143,
+    "s1_vv_drop_db": 0.477255,
+    "s2_mndwi_mean": -0.280204,
+    "s2_ndvi_mean": 0.361085,
+    "srtm_slope_deg": 2.207755,
+    "twi": 14.881837,
+    "hand_m": 2.62602,
+    "soil_moisture_pct": 74.496224,
+    "forest_loss_pct": 13.106633,
+    "precip_x_soil_moisture": 92.144859,
+    "precip_x_twi": 87.260581,
+    "precip_x_neg_sar_delta": 22.369294,
+    "soil_x_mndwi": -0.193465
   },
   "feature_stds": {
-    "gpm_imerg_precip_mm": 104.300379,
-    "s1_vv_drop_db": 1.945974,
-    "s2_mndwi_mean": 0.303745,
-    "s2_ndvi_mean": 0.252207,
-    "srtm_slope_deg": 1.941594,
-    "twi": 0.543451,
-    "hand_m": 0.197006,
-    "soil_moisture_pct": 24.790541,
-    "forest_loss_pct": 24.542828
+    "gpm_imerg_precip_mm": 126.078191,
+    "s1_vv_drop_db": 1.723898,
+    "s2_mndwi_mean": 0.294853,
+    "s2_ndvi_mean": 0.231799,
+    "srtm_slope_deg": 2.558821,
+    "twi": 0.716063,
+    "hand_m": 0.259095,
+    "soil_moisture_pct": 26.832743,
+    "forest_loss_pct": 21.309392,
+    "precip_x_soil_moisture": 120.513055,
+    "precip_x_twi": 105.934381,
+    "precip_x_neg_sar_delta": 90.056803,
+    "soil_x_mndwi": 0.255954
   },
-  "intercept": 0.402866,
+  "intercept": 0.640296,
   "weights": {
-    "gpm_imerg_precip_mm": 0.105707,
-    "s1_vv_drop_db": 0.02703,
-    "s2_mndwi_mean": 0.006659,
-    "s2_ndvi_mean": 0.030922,
-    "srtm_slope_deg": -0.000323,
-    "twi": 0.001117,
-    "hand_m": -0.000549,
-    "soil_moisture_pct": 0.073102,
-    "forest_loss_pct": -0.023172
+    "gpm_imerg_precip_mm": 0.581194,
+    "s1_vv_drop_db": -0.014678,
+    "s2_mndwi_mean": -0.017316,
+    "s2_ndvi_mean": 0.017191,
+    "srtm_slope_deg": -0.078814,
+    "twi": 0.011253,
+    "hand_m": 0.068711,
+    "soil_moisture_pct": 0.198644,
+    "forest_loss_pct": -0.020714,
+    "precip_x_soil_moisture": -0.611802,
+    "precip_x_twi": 0.057759,
+    "precip_x_neg_sar_delta": -0.005945,
+    "soil_x_mndwi": 0.042053
   },
   "validation_metrics": {
-    "spatial_cv_rmse": 0.28398,
-    "spatial_cv_mae": 0.25545,
-    "spatial_cv_r2": 0.2327
+    "spatial_cv_rmse": 0.13691,
+    "spatial_cv_mae": 0.09986,
+    "spatial_cv_r2": 0.6629
   },
   "comparison": {
     "plain_ridge": {
-      "spatial_cv_rmse": 0.28512,
-      "spatial_cv_mae": 0.2528,
-      "spatial_cv_r2": 0.2265
+      "spatial_cv_rmse": 0.1536,
+      "spatial_cv_mae": 0.12197,
+      "spatial_cv_r2": 0.5757
     },
     "standardized_ridge": {
-      "lambda": 25.0,
-      "spatial_cv_rmse": 0.28398,
-      "spatial_cv_mae": 0.25545,
-      "spatial_cv_r2": 0.2327
+      "lambda": 5.0,
+      "spatial_cv_rmse": 0.15273,
+      "spatial_cv_mae": 0.1213,
+      "spatial_cv_r2": 0.5805
     },
     "standardized_ridge_interactions": {
-      "lambda": 100.0,
-      "spatial_cv_rmse": 0.28605,
-      "spatial_cv_mae": 0.26298,
-      "spatial_cv_r2": 0.2214
+      "lambda": 0.05,
+      "spatial_cv_rmse": 0.13691,
+      "spatial_cv_mae": 0.09986,
+      "spatial_cv_r2": 0.6629
     }
   },
   "status": "trained_geolocated_upgraded"
