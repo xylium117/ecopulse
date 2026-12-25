@@ -6,7 +6,7 @@ numpy==1.26.4
 Pillow==10.4.0
 mercantile==1.2.1
 python-multipart==0.0.9
-python-dotenv==1.0.1
+python-dotenv==1.2.4
 earthengine-api==1.1.2
 httpx==0.29.0
 
