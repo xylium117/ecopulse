@@ -19,16 +19,8 @@ from pydantic import BaseModel ,Field
 
 load_dotenv ()
 
-try:
-    from server import gee_utils
-    from server.model import FloodSegmenter, WildfireSegmenter
-except ImportError:
-    try:
-        from backend import gee_utils
-        from backend.model import FloodSegmenter, WildfireSegmenter
-    except ImportError:
-        import gee_utils
-        from model import FloodSegmenter, WildfireSegmenter
+from server import gee_utils
+from server.model import FloodSegmenter, WildfireSegmenter
 
 logging .basicConfig (
 level =logging .INFO ,
@@ -38,8 +30,8 @@ logger =logging .getLogger ("ecopulse.api")
 
 app =FastAPI (
 title ="EcoPulse API",
-description ="Planetary climate analytics and multi-hazard intelligence engine with NDVI vegetation tracking, "
-"flash flood susceptibility detection, carbon flux anomaly alerts, and spatio-temporal deep learning segmentation.",
+description ="EcoPulse Multi-Source Flash Flood & Hazard Analytics API with NDVI vegetation tracking, "
+"flash flood susceptibility modeling, carbon flux anomaly alerts, and spatio-temporal segmentation.",
 version ="1.1.0",
 docs_url ="/docs",
 redoc_url ="/redoc",
@@ -143,6 +135,7 @@ class WildfireInferenceResponse (BaseModel ):
     note :str
     fused_ffsi :Optional [float ]=None
     fused_risk_level :Optional [str ]=None
+    fusion_breakdown :Optional [Dict [str ,Any ]]=None
     bbox :Optional [List [float ]]=None
     geojson :Optional [Dict [str ,Any ]]=None
 
@@ -167,6 +160,7 @@ class FloodInferenceResponse (BaseModel ):
     note :str
     fused_ffsi :Optional [float ]=None
     fused_risk_level :Optional [str ]=None
+    fusion_breakdown :Optional [Dict [str ,Any ]]=None
     bbox :Optional [List [float ]]=None
     geojson :Optional [Dict [str ,Any ]]=None
 
@@ -260,10 +254,11 @@ end_date :date =Query (...,description ="End of observation range (YYYY-MM-DD)")
 
     try :
         raw_series ,source =gee_utils .get_ndvi_timeseries (bbox ,str (start_date ),str (end_date ))
+    except RuntimeError as exc :
+        raise HTTPException (status_code =503 ,detail =str (exc )) from exc
     except Exception as exc :
-        logger .exception ("GEE pipeline issue; defaulting to high-fidelity synthetic telemetry.")
-        raw_series ,source =gee_utils .mock_ndvi_timeseries (bbox ,str (start_date ),str (end_date ))
-        source =f"{source } (fallback: {exc .__class__ .__name__ })"
+        logger .exception ("Live GEE NDVI query failed.")
+        raise HTTPException (status_code =503 ,detail =f"GEE NDVI query failed: {exc .__class__ .__name__ }") from exc
 
     flagged_series =gee_utils .flag_anomalies (raw_series )
     points =[NDVIPoint (**p )for p in flagged_series ]
@@ -314,12 +309,15 @@ mode :str =Query (default ="latest",description ="latest | event_replay"),
     if lon_min >=lon_max or lat_min >=lat_max :
         raise HTTPException (status_code =400 ,detail ="Invalid bounding box coordinates")
 
-    flood_risk_data =gee_utils .get_flash_flood_risk (
-        [lon_min ,lat_min ,lon_max ,lat_max ],
-        start_date =start_date ,
-        end_date =end_date ,
-        mode =mode ,
-    )
+    try :
+        flood_risk_data =gee_utils .get_flash_flood_risk (
+            [lon_min ,lat_min ,lon_max ,lat_max ],
+            start_date =start_date ,
+            end_date =end_date ,
+            mode =mode ,
+        )
+    except RuntimeError as exc :
+        raise HTTPException (status_code =503 ,detail =str (exc )) from exc
     return FlashFloodResponse (**flood_risk_data )
 
 @app .get ("/api/flood/forecast")
@@ -490,14 +488,19 @@ file_post :Optional [UploadFile ]=File (default =None ,description ="Post-flood 
     target_bbox = result.get("bbox") or bbox
     fused_ffsi = None
     fused_risk_level = None
+    fused_breakdown = None
     if target_bbox and len(target_bbox) == 4:
+        ds_raw = str(result.get("data_source") or "")
+        seg_src = "unet_tflite" if "tflite" in ds_raw else ("unet_keras" if "trained" in ds_raw else "algorithmic_sar_mndwi")
         fused_risk = gee_utils.get_flash_flood_risk(
             target_bbox,
             segmentation_inundation_pct=result.get("inundated_percentage"),
             segmentation_sar_drop_db=result.get("sar_backscatter_drop_db"),
+            segmentation_source=seg_src,
         )
         fused_ffsi = fused_risk.get("flash_flood_susceptibility_pct")
         fused_risk_level = fused_risk.get("risk_level")
+        fused_breakdown = fused_risk.get("fusion_breakdown")
 
     return FloodInferenceResponse (
     title =result ["title"],
@@ -517,9 +520,10 @@ file_post :Optional [UploadFile ]=File (default =None ,description ="Post-flood 
     severity_level =result .get ("severity_level","MEDIUM - MODERATE RIVER SWELL"),
     severity_breakdown =result ["severity_breakdown"],
     visuals =result ["visuals"],
-    note ="Jointly fused Spatio-Temporal Flood U-Net/SAR segmenter + FFG/CREST + Ridge + Inundation2Depth.",
+    note ="EcoPulse Multi-Source Hydrological Ensemble (EMHE): FFG-CREST (50%), Geo-Ridge-Int (25%), HIDE (15%), and Bi-Temporal SAR-Optical Segmentation (10%).",
     fused_ffsi =fused_ffsi ,
     fused_risk_level =fused_risk_level ,
+    fusion_breakdown =fused_breakdown ,
     bbox =result .get ("bbox"),
     geojson =result .get ("geojson"),
     )
@@ -556,13 +560,16 @@ lon_max :float =Query (default =-61.8 ),
 lat_max :float =Query (default =-3.8 ),
 ):
     bbox =[lon_min ,lat_min ,lon_max ,lat_max ]
-    series ,source =gee_utils .mock_ndvi_timeseries (bbox ,"2025-01-01","2026-01-01")
+    try :
+        series ,source =gee_utils .get_ndvi_timeseries (bbox ,"2025-01-01","2026-01-01")
+    except RuntimeError as exc :
+        raise HTTPException (status_code =503 ,detail =str (exc ))from exc
     flagged =gee_utils .flag_anomalies (series )
     drought =gee_utils .get_drought_risk (bbox )
     flood =gee_utils .get_flash_flood_risk (bbox )
 
     return {
-    "report_title":f"EcoPulse Planetary Multi-Hazard Telemetry Summary: {region }",
+    "report_title":f"EcoPulse Multi-Source Hazard Telemetry Summary: {region }",
     "generated_at":time .strftime ("%Y-%m-%d %H:%M:%SZ",time .gmtime ()),
     "bounding_box":bbox ,
     "satellite_source":source ,
@@ -577,7 +584,7 @@ lat_max :float =Query (default =-3.8 ),
 def root ():
     return JSONResponse (
     {
-    "service":"EcoPulse Planetary Multi-Hazard Climate Analytics Engine",
+    "service":"EcoPulse Multi-Source Flash Flood & Hazard Analytics API",
     "tagline":"Wildfire damage evaluation, flash flood risk detection & ongoing inundation mapping",
     "docs":"/docs",
     "endpoints":[

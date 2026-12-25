@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
 import random
+import sqlite3
+import threading
+import time
 from datetime import datetime ,timedelta ,timezone
 from io import BytesIO
 from typing import Any ,Dict ,List ,Optional ,Tuple
@@ -103,10 +107,10 @@ def get_ee_status ()->Dict [str ,Any ]:
     if is_live :
         mode_desc ="Live Google Earth Engine (API Key / Cloud Project)"if has_api_key else "Live Google Earth Engine"
     else :
-        mode_desc ="Synthetic Telemetry Engine (GEE API Key Active)"if has_api_key else "Synthetic Telemetry Engine (Demo Fallback)"
+        mode_desc ="Google Earth Engine Unavailable (Credentials Required)"
 
     return {
-    "initialized":is_live or has_api_key ,
+    "initialized":is_live ,
     "mode":mode_desc ,
     "api_key_configured":has_api_key ,
     "service_account":has_sa ,
@@ -117,7 +121,7 @@ def get_ndvi_timeseries (
 bbox :List [float ],start_date :str ,end_date :str
 )->Tuple [List [Dict [str ,Any ]],str ]:
     if not _try_init_ee ():
-        return mock_ndvi_timeseries (bbox ,start_date ,end_date )
+        raise RuntimeError ("Google Earth Engine is not initialized. Valid GEE credentials are required.")
 
     import ee
 
@@ -190,74 +194,9 @@ bbox :List [float ],start_date :str ,end_date :str
         series .sort (key =lambda p :p ["date"])
         if series :
             return series ,"COPERNICUS/S2_SR_HARMONIZED"
+        raise RuntimeError ("Google Earth Engine returned 0 cloud-free Sentinel-2 scenes for the requested window.")
     except Exception as exc :
-        logger .warning ("GEE query encountered an issue (%s); defaulting to synthetic telemetry.",exc )
-
-    return mock_ndvi_timeseries (bbox ,start_date ,end_date )
-
-def mock_ndvi_timeseries (
-bbox :List [float ],start_date :str ,end_date :str
-)->Tuple [List [Dict [str ,Any ]],str ]:
-    try :
-        start =datetime .fromisoformat (start_date )
-        end =datetime .fromisoformat (end_date )
-    except ValueError :
-        start =datetime .now ()-timedelta (days =365 )
-        end =datetime .now ()
-
-    days =max ((end -start ).days ,10 )
-    n_points =min (max (days //8 ,12 ),80 )
-
-    center_lon =(bbox [0 ]+bbox [2 ])/2
-    center_lat =(bbox [1 ]+bbox [3 ])/2
-    seed =int (abs (center_lon *1000 +center_lat *2000 ))%(2 **32 )
-    rng =random .Random (seed )
-
-    is_monsoon_zone =(8.0 <=center_lat <=32.0 )and (68.0 <=center_lon <=96.0 )
-    is_tropical =abs (center_lat )<15
-    is_boreal =center_lat >50
-    base_greenness =0.78 if is_tropical else (0.55 if is_boreal else 0.62 )
-
-    series =[]
-    for i in range (n_points ):
-        current_date =start +timedelta (days =int (i *days /max (n_points -1 ,1 )))
-        doy =current_date .timetuple ().tm_yday
-        seasonal =math .sin (2 *math .pi *(doy /365.25 ))*(0.08 if is_tropical else 0.22 )
-        noise =rng .uniform (-0.025 ,0.025 )
-
-        ndvi =max (0.05 ,min (0.96 ,base_greenness +seasonal +noise ))
-        ndwi =max (-0.2 ,min (0.85 ,(ndvi *0.75 )-0.05 +rng .uniform (-0.03 ,0.03 )))
-        carbon_flux =max (0.2 ,(1.0 -ndvi )*5.4 +rng .uniform (-0.2 ,0.2 ))
-
-        monsoon_pulse =math .sin (2 *math .pi *((doy -140 )/365.25 ))if is_monsoon_zone else math .sin (2 *math .pi *(doy /365.25 ))
-        base_rain =85.0 if is_monsoon_zone else 45.0
-        rainfall_mm =max (2.0 ,base_rain +monsoon_pulse *65.0 +rng .uniform (-12.0 ,18.0 ))
-        soil_sat =max (25.0 ,min (96.0 ,55.0 +(monsoon_pulse *30.0 )+rng .uniform (-5.0 ,6.0 )))
-        mndwi_val =max (-0.55 ,min (0.75 ,(ndwi *0.85 )-0.12 +(soil_sat /200.0 )))
-        ffsi_val =max (10.0 ,min (95.0 ,(soil_sat *0.52 )+((rainfall_mm /180.0 )*42.0 )))
-
-        series .append ({
-        "date":current_date .strftime ("%Y-%m-%d"),
-        "ndvi":round (ndvi ,4 ),
-        "ndwi":round (ndwi ,4 ),
-        "carbon_flux":round (carbon_flux ,2 ),
-        "rainfall_mm":round (rainfall_mm ,1 ),
-        "soil_saturation":round (soil_sat ,1 ),
-        "mndwi":round (mndwi_val ,4 ),
-        "flood_risk_ffsi":round (ffsi_val ,1 ),
-        })
-
-    anomaly_indices =sorted (rng .sample (range (len (series )//3 ,len (series )),min (2 ,len (series )//4 )))
-    for idx in anomaly_indices :
-        series [idx ]["ndvi"]=round (max (0.12 ,series [idx ]["ndvi"]-rng .uniform (0.25 ,0.40 )),4 )
-        series [idx ]["ndwi"]=round (max (-0.25 ,series [idx ]["ndwi"]-rng .uniform (0.30 ,0.45 )),4 )
-        series [idx ]["carbon_flux"]=round (series [idx ]["carbon_flux"]+rng .uniform (3.5 ,6.2 ),2 )
-        series [idx ]["rainfall_mm"]=round (series [idx ]["rainfall_mm"]+rng .uniform (110.0 ,185.0 ),1 )
-        series [idx ]["soil_saturation"]=round (min (99.4 ,series [idx ]["soil_saturation"]+rng .uniform (28.0 ,42.0 )),1 )
-        series [idx ]["mndwi"]=round (min (0.88 ,series [idx ]["mndwi"]+rng .uniform (0.40 ,0.65 )),4 )
-        series [idx ]["flood_risk_ffsi"]=round (min (99.2 ,series [idx ]["flood_risk_ffsi"]+rng .uniform (35.0 ,50.0 )),1 )
-
-    return series ,"Sentinel-1/2 Multi-Hazard Multi-Modal Pipeline (Harmonized)"
+        raise RuntimeError (f"Google Earth Engine NDVI query failed: {exc}") from exc
 
 def flag_anomalies (series :List [Dict [str ,Any ]],z_threshold :float =2.0 )->List [Dict [str ,Any ]]:
     if not series :
@@ -278,11 +217,92 @@ def flag_anomalies (series :List [Dict [str ,Any ]],z_threshold :float =2.0 )->L
         })
     return flagged
 
-import time
+class SQLiteTTLCache:
+    """Thread-safe SQLite key-value cache with per-namespace TTL expiration."""
 
-_GEE_RISK_CACHE: Dict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]] = {}
+    def __init__(self, db_path: str) -> None:
+        self.db_path = db_path
+        self._lock = threading.Lock()
+        self._initialized = False
+
+    def _connect(self) -> sqlite3.Connection:
+        os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
+        conn = sqlite3.connect(self.db_path, timeout=10.0, check_same_thread=False)
+        if not self._initialized:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS kv_cache (
+                    namespace TEXT NOT NULL,
+                    cache_key TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    expires_at REAL NOT NULL,
+                    PRIMARY KEY (namespace, cache_key)
+                )
+                """
+            )
+            conn.commit()
+            self._initialized = True
+        return conn
+
+    def get(self, namespace: str, cache_key: str) -> Optional[Dict[str, Any]]:
+        now = time.time()
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(
+                    "SELECT payload, expires_at FROM kv_cache WHERE namespace = ? AND cache_key = ?",
+                    (namespace, cache_key),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return None
+                payload_str, expires_at = row
+                if float(expires_at) < now:
+                    conn.execute(
+                        "DELETE FROM kv_cache WHERE namespace = ? AND cache_key = ?",
+                        (namespace, cache_key),
+                    )
+                    conn.commit()
+                    return None
+                return json.loads(payload_str)
+            finally:
+                conn.close()
+
+    def set(self, namespace: str, cache_key: str, payload: Dict[str, Any], ttl_sec: float) -> None:
+        expires_at = time.time() + float(ttl_sec)
+        payload_str = json.dumps(payload)
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO kv_cache (namespace, cache_key, payload, expires_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(namespace, cache_key)
+                    DO UPDATE SET payload = excluded.payload, expires_at = excluded.expires_at
+                    """,
+                    (namespace, cache_key, payload_str, expires_at),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+
 _GEE_CACHE_TTL_SEC = 900.0
-_GEE_CACHE_MAX_ITEMS = 256
+_STATIC_CACHE_TTL_SEC = 30 * 86400.0
+_CACHE_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "cache.db")
+_CACHE_DB = SQLiteTTLCache(_CACHE_DB_PATH)
+
+
+def compute_adaptive_scale(lon_min: float, lat_min: float, lon_max: float, lat_max: float) -> int:
+    """Choose GEE reduceRegion scale (m) based on bounding box angular span."""
+    span = max(abs(lon_max - lon_min), abs(lat_max - lat_min))
+    if span < 0.3:
+        return 250
+    if span < 0.8:
+        return 500
+    return 1000
 
 # Standard USDA TR-55 Curve Number lookup (Hydrologic Soil Group C proxy) for ESA WorldCover v200 classes.
 _WORLDCOVER_CN_MAP: Dict[int, float] = {
@@ -308,20 +328,10 @@ HISTORICAL_EVENT_WINDOWS: Dict[str, Tuple[str, str]] = {
 }
 
 def _load_flood_risk_model ()->Optional [Dict [str ,Any ]]:
-    # Prefer a geolocated model trained via server/train_geo_model.py when available.
     geo_path =os .path .join (os .path .dirname (__file__ ),"weights","flood_risk_geo_model.json")
     if os .path .exists (geo_path ):
         try :
-            import json
             with open (geo_path ,"r",encoding ="utf-8")as f :
-                return json .load (f )
-        except Exception :
-            pass
-    model_path =os .path .join (os .path .dirname (__file__ ),"weights","flood_risk_model.json")
-    if os .path .exists (model_path ):
-        try :
-            import json
-            with open (model_path ,"r",encoding ="utf-8")as f :
                 return json .load (f )
         except Exception :
             return None
@@ -445,9 +455,10 @@ def compute_flash_flood_guidance_engine(
     is_himalayan: bool = False,
     is_mediterranean: bool = False,
     is_arid_desert: bool = False,
-    model_note: str = "Flash Flood Guidance (FFG) + CREST/EF5 Hydrological Engine",
+    model_note: str = "Physically Based FFG-CREST Core",
     segmentation_inundation_pct: Optional[float] = None,
     segmentation_sar_drop_db: Optional[float] = None,
+    segmentation_source: str = "gee_sar_mndwi_basin",
 ) -> Dict[str, Any]:
     wm_mm = max(80.0, min(240.0, 180.0 - (curve_number - 60.0) * 2.2))
     sat_frac = max(0.05, min(0.99, saturation_pct / 100.0))
@@ -541,22 +552,37 @@ def compute_flash_flood_guidance_engine(
     if _FLOOD_MODEL and "weights" in _FLOOD_MODEL:
         w = _FLOOD_MODEL["weights"]
         intercept = _FLOOD_MODEL.get("intercept", 0.0)
-        # Populate the 7 physically mapped covariates and impute the remaining 13 unmeasured
-        # S4E5 features at the dataset neutral mean (5.0) instead of implicit 0.0, which
-        # previously collapsed pred_prob below the clipping floor (5.0).
-        ridge_features = {
-            "Deforestation": defor_factor * 10.0,
-            "MonsoonIntensity": monsoon_intensity,
-            "TopographyDrainage": (twi / 18.0) * 10.0,
-            "Urbanization": (cn_adj / 100.0) * 10.0,
-            "ClimateChange": 5.5,
-            "Siltation": 5.0,
-            "Landslides": 7.5 if is_himalayan else 3.5,
+        s1_drop_proxy = -((saturation_pct / 100.0) * 14.0) if segmentation_sar_drop_db is None else float(segmentation_sar_drop_db)
+        mndwi_proxy = (saturation_pct / 100.0) * 0.80 - 0.55
+        ndvi_proxy = max(0.05, min(0.95, 0.72 - defor_factor * 0.45 - (saturation_pct / 100.0) * 0.25))
+        hand_proxy = max(0.2, 8.0 - (twi / 18.0) * 6.5)
+        geo_features = {
+            "gpm_imerg_precip_mm": p,
+            "s1_vv_drop_db": s1_drop_proxy,
+            "s2_mndwi_mean": mndwi_proxy,
+            "s2_ndvi_mean": ndvi_proxy,
+            "srtm_slope_deg": slope_pct,
+            "twi": twi,
+            "hand_m": hand_proxy,
+            "soil_moisture_pct": saturation_pct,
+            "forest_loss_pct": deforestation_pct,
+            "precip_x_soil_moisture": p * saturation_pct / 100.0,
+            "precip_x_twi": p * twi / 18.0,
+            "precip_x_neg_sar_delta": p * max(0.0, -s1_drop_proxy),
+            "soil_x_mndwi": saturation_pct * mndwi_proxy / 100.0,
         }
-        pred_prob = intercept + sum(
-            weight * ridge_features.get(feat, 5.0) for feat, weight in w.items()
-        )
-        calibrated_score = float(np.clip((pred_prob - 0.35) * 200.0 + saturation_pct * 0.30, 5.0, 98.0))
+        if _FLOOD_MODEL.get("standardized") and "feature_means" in _FLOOD_MODEL and "feature_stds" in _FLOOD_MODEL:
+            f_means = _FLOOD_MODEL["feature_means"]
+            f_stds = _FLOOD_MODEL["feature_stds"]
+            pred_prob = intercept + sum(
+                weight * ((geo_features.get(feat, 0.0) - float(f_means.get(feat, 0.0))) / max(1e-8, float(f_stds.get(feat, 1.0))))
+                for feat, weight in w.items()
+            )
+        else:
+            pred_prob = intercept + sum(
+                weight * geo_features.get(feat, 0.0) for feat, weight in w.items()
+            )
+        calibrated_score = float(np.clip(pred_prob * 100.0, 5.0, 98.0))
         if has_seg and seg_score is not None:
             weights_used = {"ffg": 0.50, "ridge": 0.25, "depth": 0.15, "segmentation": 0.10}
             ffsi = round(
@@ -566,7 +592,7 @@ def compute_flash_flood_guidance_engine(
                 + weights_used["segmentation"] * seg_score,
                 1,
             )
-            fusion_tag = "Joint Fused (FFG + Ridge + Inundation2Depth + Bi-Temporal SAR/MNDWI)"
+            fusion_tag = "EcoPulse Multi-Source Hydrological Ensemble (EMHE: FFG-CREST + Geo-Ridge-Int + HIDE + SAR-Optical Seg.)"
         else:
             weights_used = {"ffg": 0.55, "ridge": 0.28, "depth": 0.17, "segmentation": 0.00}
             ffsi = round(
@@ -575,11 +601,12 @@ def compute_flash_flood_guidance_engine(
                 + weights_used["depth"] * depth_score,
                 1,
             )
-            fusion_tag = "Joint Fused (FFG + Ridge + Inundation2Depth)"
+            fusion_tag = "EcoPulse Multi-Source Hydrological Ensemble (EMHE: FFG-CREST + Geo-Ridge-Int + HIDE)"
+        cv_r2 = (_FLOOD_MODEL.get("validation_metrics") or {}).get("spatial_cv_r2")
         if "Live Google Earth Engine" in model_note:
-            final_note = f"{model_note} + {fusion_tag}"
+            final_note = f"{model_note} | {fusion_tag}"
         else:
-            final_note = f"{fusion_tag} (R2={_FLOOD_MODEL.get('r2_score', 0.84)})"
+            final_note = f"{fusion_tag} (Spatial CV R2={cv_r2})" if cv_r2 is not None else fusion_tag
     else:
         weights_used = {"ffg": 0.75, "ridge": 0.00, "depth": 0.25, "segmentation": 0.00}
         ffsi = round(0.75 * ffsi_raw + 0.25 * depth_score, 1)
@@ -592,6 +619,7 @@ def compute_flash_flood_guidance_engine(
         "ridge_score": round(calibrated_score, 2) if calibrated_score is not None else None,
         "depth_score": round(depth_score, 2),
         "segmentation_score": round(seg_score, 2) if seg_score is not None else None,
+        "segmentation_source": segmentation_source if (has_seg and seg_score is not None) else None,
         "weights": weights_used,
     }
 
@@ -647,6 +675,7 @@ def get_flash_flood_risk(
     end_date: Optional[str] = None,
     mode: str = "latest",
     precipitation_override_mm: Optional[float] = None,
+    segmentation_source: Optional[str] = None,
 ) -> Dict[str, Any]:
     center_lon = (bbox[0] + bbox[2]) / 2
     center_lat = (bbox[1] + bbox[3]) / 2
@@ -677,7 +706,7 @@ def get_flash_flood_risk(
             "assessed_at": datetime.now(timezone.utc).isoformat(),
         }
 
-    cache_key = (
+    cache_key = json.dumps([
         round(bbox[0], 2),
         round(bbox[1], 2),
         round(bbox[2], 2),
@@ -688,11 +717,10 @@ def get_flash_flood_risk(
         round(precipitation_override_mm, 1) if precipitation_override_mm is not None else None,
         round(segmentation_inundation_pct, 1) if segmentation_inundation_pct is not None else None,
         round(segmentation_sar_drop_db, 1) if segmentation_sar_drop_db is not None else None,
-    )
-    now_mono = time.monotonic()
-    cached = _GEE_RISK_CACHE.get(cache_key)
-    if cached and (now_mono - cached[0]) < _GEE_CACHE_TTL_SEC:
-        hit = dict(cached[1])
+    ])
+    cached = _CACHE_DB.get("flood_risk", cache_key)
+    if cached is not None:
+        hit = dict(cached)
         hit["cache_hit"] = True
         return hit
 
@@ -751,14 +779,14 @@ def get_flash_flood_risk(
         deforestation_pct = rng.uniform(8.0, 28.0)
         monsoon_intensity = rng.uniform(3.0, 5.5)
 
-    model_note = "Flash Flood Guidance (FFG) + CREST/EF5 Core"
+    model_note = "Physically Based FFG-CREST Core"
 
     if _try_init_ee():
         try:
             import ee
             aoi = ee.Geometry.Rectangle(bbox)
             s2_unfiltered = ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED").filterBounds(aoi)
-            s2_base = s2_unfiltered.filter(ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", 45))
+            s2_cloudy_filtered = s2_unfiltered.filter(ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", 45))
             s1_base = (
                 ee.ImageCollection("COPERNICUS/S1_GRD")
                 .filterBounds(aoi)
@@ -766,112 +794,155 @@ def get_flash_flood_risk(
                 .filter(ee.Filter.eq("instrumentMode", "IW"))
                 .select("VV")
             )
-            if start_date and end_date:
-                s2_window = s2_base.filterDate(start_date, end_date)
-                if s2_window.size().getInfo() == 0:
-                    # Extreme storms are heavily clouded; relax cloud filter inside window, then widen ±30 days.
-                    s2_window = s2_unfiltered.filterDate(start_date, end_date)
-                if s2_window.size().getInfo() == 0:
-                    w_start = (datetime.fromisoformat(start_date) - timedelta(days=30)).strftime("%Y-%m-%d")
-                    w_end = (datetime.fromisoformat(end_date) + timedelta(days=30)).strftime("%Y-%m-%d")
-                    s2_window = s2_unfiltered.filterDate(w_start, w_end)
-                s2_base = s2_window
-                s1_window = s1_base.filterDate(start_date, end_date)
-                if s1_window.size().getInfo() > 0:
-                    s1_base = s1_window
-            s2_col = s2_base.limit(5).median()
-            mndwi = s2_col.normalizedDifference(["B3", "B11"]).rename("MNDWI")
-            s1_col = s1_base.limit(5).median()
-            stats_s2 = mndwi.reduceRegion(reducer=ee.Reducer.mean(), geometry=aoi, scale=250, maxPixels=1e7).getInfo()
-            stats_s1 = s1_col.reduceRegion(reducer=ee.Reducer.mean(), geometry=aoi, scale=250, maxPixels=1e7).getInfo()
 
-            # GPM IMERG cumulative rainfall: exact window in event_replay, trailing 72h in latest mode
-            try:
-                if start_date and end_date:
-                    r_start, r_end = start_date, end_date
-                else:
-                    now_utc = datetime.now(timezone.utc)
-                    r_start = (now_utc - timedelta(days=3)).strftime("%Y-%m-%d")
-                    r_end = (now_utc + timedelta(days=1)).strftime("%Y-%m-%d")
-                imerg_col = (
-                    ee.ImageCollection("NASA/GPM_L3/IMERG_V07")
-                    .filterBounds(aoi)
-                    .filterDate(r_start, r_end)
-                    .select("precipitation")
+            # Server-side collection selection via ee.Algorithms.If (zero extra size().getInfo() round-trips)
+            if start_date and end_date:
+                w_start = (datetime.fromisoformat(start_date) - timedelta(days=30)).strftime("%Y-%m-%d")
+                w_end = (datetime.fromisoformat(end_date) + timedelta(days=30)).strftime("%Y-%m-%d")
+                s2_cf_win = s2_cloudy_filtered.filterDate(start_date, end_date)
+                s2_raw_win = s2_unfiltered.filterDate(start_date, end_date)
+                s2_wide_win = s2_unfiltered.filterDate(w_start, w_end)
+                s2_selected = ee.ImageCollection(
+                    ee.Algorithms.If(
+                        s2_cf_win.size().gt(0),
+                        s2_cf_win,
+                        ee.Algorithms.If(s2_raw_win.size().gt(0), s2_raw_win, s2_wide_win),
+                    )
                 )
-                imerg_sum = imerg_col.sum().multiply(0.5)  # mm/hr * 0.5 hr half-hourly granules
-                stats_rain = imerg_sum.reduceRegion(
-                    reducer=ee.Reducer.mean(), geometry=aoi, scale=10000, maxPixels=1e6
-                ).getInfo()
-                if stats_rain and stats_rain.get("precipitation") is not None:
-                    precip_anomaly = round(float(stats_rain["precipitation"]), 1)
-            except Exception as rain_exc:
-                logger.debug("GPM IMERG reduction skipped: %s", rain_exc)
+                s1_win = s1_base.filterDate(start_date, end_date)
+                s1_selected = ee.ImageCollection(
+                    ee.Algorithms.If(s1_win.size().gt(0), s1_win, s1_base)
+                )
+                pre_start_s1 = (datetime.fromisoformat(start_date) - timedelta(days=30)).strftime("%Y-%m-%d")
+                s1_pre_win = s1_base.filterDate(pre_start_s1, start_date)
+                s1_pre_selected = ee.ImageCollection(
+                    ee.Algorithms.If(s1_pre_win.size().gt(0), s1_pre_win, s1_base)
+                )
+                r_start, r_end = start_date, end_date
+            else:
+                s2_selected = s2_cloudy_filtered
+                s1_selected = s1_base
+                now_utc = datetime.now(timezone.utc)
+                s1_pre_start = (now_utc - timedelta(days=33)).strftime("%Y-%m-%d")
+                s1_pre_end = (now_utc - timedelta(days=3)).strftime("%Y-%m-%d")
+                s1_pre_win = s1_base.filterDate(s1_pre_start, s1_pre_end)
+                s1_pre_selected = ee.ImageCollection(
+                    ee.Algorithms.If(s1_pre_win.size().gt(0), s1_pre_win, s1_base)
+                )
+                r_start = (now_utc - timedelta(days=3)).strftime("%Y-%m-%d")
+                r_end = (now_utc + timedelta(days=1)).strftime("%Y-%m-%d")
+
+            s2_fallback = ee.Image.constant([0.0, 0.0]).rename(["B3", "B11"]).toFloat()
+            s2_med = ee.Image(
+                ee.Algorithms.If(
+                    s2_selected.size().gt(0),
+                    s2_selected.limit(5).median().select(["B3", "B11"]),
+                    s2_fallback,
+                )
+            )
+            mndwi = s2_med.normalizedDifference(["B3", "B11"]).rename("MNDWI")
+            vv_img = s1_selected.limit(5).median()
+            vv_pre_img = s1_pre_selected.limit(5).median()
+            imerg_sum = (
+                ee.ImageCollection("NASA/GPM_L3/IMERG_V07")
+                .filterBounds(aoi)
+                .filterDate(r_start, r_end)
+                .select("precipitation")
+                .sum()
+                .multiply(0.5)
+            )
+            era5_img = (
+                ee.ImageCollection("ECMWF/ERA5_LAND/DAILY_AGGR")
+                .filterBounds(aoi)
+                .select("volumetric_soil_water_layer_1")
+                .sort("system:time_start", False)
+                .limit(3)
+                .mean()
+            )
+
+            # Build single batched ee.Dictionary request; fetch static layers only on cache miss
+            static_key = f"{round(center_lat, 1):.1f},{round(center_lon, 1):.1f}"
+            cached_static = _CACHE_DB.get("static_gee", static_key)
+            has_fresh_static = cached_static is not None
+            scale = compute_adaptive_scale(bbox[0], bbox[1], bbox[2], bbox[3])
+
+            batch_dict: Dict[str, Any] = {
+                "mndwi": mndwi.reduceRegion(
+                    reducer=ee.Reducer.mean(), geometry=aoi, scale=scale, bestEffort=True, maxPixels=1e7
+                ).get("MNDWI"),
+                "vv": vv_img.reduceRegion(
+                    reducer=ee.Reducer.mean(), geometry=aoi, scale=scale, bestEffort=True, maxPixels=1e7
+                ).get("VV"),
+                "vv_pre": vv_pre_img.reduceRegion(
+                    reducer=ee.Reducer.mean(), geometry=aoi, scale=scale, bestEffort=True, maxPixels=1e7
+                ).get("VV"),
+                "precip": imerg_sum.reduceRegion(
+                    reducer=ee.Reducer.mean(), geometry=aoi, scale=10000, bestEffort=True, maxPixels=1e6
+                ).get("precipitation"),
+                "vsw": era5_img.reduceRegion(
+                    reducer=ee.Reducer.mean(), geometry=aoi, scale=10000, bestEffort=True, maxPixels=1e6
+                ).get("volumetric_soil_water_layer_1"),
+            }
+            if not has_fresh_static:
+                srtm_slope = ee.Terrain.slope(ee.Image("USGS/SRTMGL1_003"))
+                wc_img = ee.ImageCollection("ESA/WorldCover/v200").first().select("Map")
+                hansen = ee.Image("UMD/hansen/global_forest_change_2025_v1_13").select("loss")
+                batch_dict["slope"] = srtm_slope.reduceRegion(
+                    reducer=ee.Reducer.mean(), geometry=aoi, scale=scale, bestEffort=True, maxPixels=1e6
+                ).get("slope")
+                batch_dict["wc"] = wc_img.reduceRegion(
+                    reducer=ee.Reducer.mode(), geometry=aoi, scale=scale, bestEffort=True, maxPixels=1e6
+                ).get("Map")
+                batch_dict["loss"] = hansen.reduceRegion(
+                    reducer=ee.Reducer.mean(), geometry=aoi, scale=scale, bestEffort=True, maxPixels=1e6
+                ).get("loss")
+
+            # Single network round-trip to Google Earth Engine
+            batched = ee.Dictionary(batch_dict).getInfo() or {}
+
+            # Apply dynamic precipitation & soil moisture
+            if batched.get("precip") is not None:
+                precip_anomaly = round(float(batched["precip"]), 1)
+            else:
                 warnings.append("gpm_imerg_unavailable")
 
-            # SRTM terrain slope for dynamic TWI adjustment
-            try:
-                srtm_slope = ee.Terrain.slope(ee.Image("USGS/SRTMGL1_003"))
-                slope_stats = srtm_slope.reduceRegion(
-                    reducer=ee.Reducer.mean(), geometry=aoi, scale=250, maxPixels=1e6
-                ).getInfo()
-                if slope_stats and slope_stats.get("slope") is not None:
-                    slope_deg = float(slope_stats["slope"])
-                    twi = float(np.clip(15.5 - slope_deg * 0.28, 4.0, 17.5))
-            except Exception as dem_exc:
-                logger.debug("SRTM slope reduction skipped: %s", dem_exc)
-                warnings.append("srtm_unavailable")
-
-            # ERA5-Land volumetric soil moisture (top layer 0-7cm)
             era5_sat: Optional[float] = None
-            try:
-                era5_col = (
-                    ee.ImageCollection("ECMWF/ERA5_LAND/DAILY_AGGR")
-                    .filterBounds(aoi)
-                    .select("volumetric_soil_water_layer_1")
-                    .sort("system:time_start", False)
-                    .limit(3)
-                    .mean()
-                )
-                era5_stats = era5_col.reduceRegion(
-                    reducer=ee.Reducer.mean(), geometry=aoi, scale=10000, maxPixels=1e6
-                ).getInfo()
-                if era5_stats and era5_stats.get("volumetric_soil_water_layer_1") is not None:
-                    vsw = float(era5_stats["volumetric_soil_water_layer_1"])
-                    era5_sat = float(np.clip((vsw / 0.45) * 100.0, 5.0, 98.0))
-            except Exception as sm_exc:
-                logger.debug("ERA5-Land soil moisture skipped: %s", sm_exc)
+            if batched.get("vsw") is not None:
+                era5_sat = float(np.clip((float(batched["vsw"]) / 0.45) * 100.0, 5.0, 98.0))
+            else:
                 warnings.append("era5_soil_moisture_unavailable")
 
-            # ESA WorldCover dominant land cover -> dynamic TR-55 Curve Number
-            try:
-                wc_img = ee.ImageCollection("ESA/WorldCover/v200").first().select("Map")
-                wc_stats = wc_img.reduceRegion(
-                    reducer=ee.Reducer.mode(), geometry=aoi, scale=250, maxPixels=1e6
-                ).getInfo()
-                if wc_stats and wc_stats.get("Map") is not None:
-                    wc_cls = int(round(float(wc_stats["Map"])))
-                    if wc_cls in _WORLDCOVER_CN_MAP:
-                        runoff_cn = _WORLDCOVER_CN_MAP[wc_cls]
-            except Exception as wc_exc:
-                logger.debug("ESA WorldCover CN lookup skipped: %s", wc_exc)
+            # Apply static terrain/land-cover layers from cache or fresh batched fetch
+            if has_fresh_static and cached_static:
+                s_vals = cached_static
+            else:
+                s_vals = {
+                    "slope": float(batched["slope"]) if batched.get("slope") is not None else None,
+                    "wc": int(round(float(batched["wc"]))) if batched.get("wc") is not None else None,
+                    "loss": float(batched["loss"]) if batched.get("loss") is not None else None,
+                }
+                _CACHE_DB.set("static_gee", static_key, s_vals, _STATIC_CACHE_TTL_SEC)
+
+            if s_vals.get("slope") is not None:
+                twi = float(np.clip(15.5 - float(s_vals["slope"]) * 0.28, 4.0, 17.5))
+            else:
+                warnings.append("srtm_unavailable")
+
+            if s_vals.get("wc") is not None and int(s_vals["wc"]) in _WORLDCOVER_CN_MAP:
+                runoff_cn = _WORLDCOVER_CN_MAP[int(s_vals["wc"])]
+            else:
                 warnings.append("worldcover_unavailable")
 
-            # Hansen Global Forest Change tree cover loss proxy -> deforestation_pct
-            try:
-                hansen = ee.Image("UMD/hansen/global_forest_change_2023_v1_11")
-                loss_frac = hansen.select("loss").reduceRegion(
-                    reducer=ee.Reducer.mean(), geometry=aoi, scale=250, maxPixels=1e6
-                ).getInfo()
-                if loss_frac and loss_frac.get("loss") is not None:
-                    deforestation_pct = float(np.clip(float(loss_frac["loss"]) * 100.0 * 1.8, 0.0, 85.0))
-            except Exception as hf_exc:
-                logger.debug("Hansen forest loss skipped: %s", hf_exc)
+            if s_vals.get("loss") is not None:
+                deforestation_pct = float(np.clip(float(s_vals["loss"]) * 100.0 * 1.8, 0.0, 85.0))
+            else:
                 warnings.append("hansen_unavailable")
 
-            if stats_s2 and stats_s2.get("MNDWI") is not None:
-                gee_mndwi = float(stats_s2["MNDWI"])
-                gee_sar_vv = float(stats_s1.get("VV", -14.0)) if stats_s1 and stats_s1.get("VV") is not None else -14.0
+            if batched.get("mndwi") is not None:
+                gee_mndwi = float(batched["mndwi"])
+                gee_sar_vv = float(batched["vv"]) if batched.get("vv") is not None else -14.0
+                gee_sar_pre = float(batched["vv_pre"]) if batched.get("vv_pre") is not None else gee_sar_vv
+                gee_sar_delta = float(np.clip(gee_sar_vv - gee_sar_pre, -15.0, 15.0))
                 # Rescale basin-mean MNDWI across vegetated-to-inundated range [-0.55, 0.25]
                 sat_optical = float(np.clip(((gee_mndwi + 0.55) / 0.80) * 100.0, 15.0, 98.0))
                 # Rescale C-band SAR VV backscatter across dry-to-specular-water range [-6, -20] dB
@@ -883,20 +954,23 @@ def get_flash_flood_risk(
                     saturation = round(0.55 * gee_sat + 0.45 * saturation, 1)
                 if segmentation_inundation_pct is None:
                     segmentation_inundation_pct = round(float(np.clip(max(0.0, (gee_mndwi + 0.35) * 45.0), 0.0, 65.0)), 2)
-                    segmentation_sar_drop_db = round(float(np.clip(gee_sar_vv + 10.0, -14.0, 0.0)), 2)
+                    segmentation_sar_drop_db = round(gee_sar_delta, 2)
                 is_live = True
                 data_source = "live_google_earth_engine"
                 window_tag = f" [event_replay {start_date}..{end_date}]" if (start_date and end_date) else ""
-                model_note = f"Live Google Earth Engine (GPM IMERG + Sentinel SAR/MSI + SRTM/WorldCover/ERA5){window_tag}"
+                model_note = f"Live Google Earth Engine (GPM IMERG, Sentinel-1/2, ERA5-Land, SRTM, WorldCover, Hansen){window_tag}"
         except Exception as exc:
             logger.debug("Live GEE flood reduction fallback: %s", exc)
             warnings.append(f"gee_reduction_failed:{exc.__class__.__name__}")
     else:
-        warnings.append("gee_not_initialized")
+        raise RuntimeError(
+            "Google Earth Engine is not initialized. Valid GEE credentials are required for /api/flood/risk."
+        )
 
     if precipitation_override_mm is not None:
         precip_anomaly = max(0.0, float(precipitation_override_mm))
 
+    seg_src = segmentation_source or ("gee_sar_mndwi_basin" if segmentation_inundation_pct is not None else "gee_sar_mndwi_basin")
     result = compute_flash_flood_guidance_engine(
         precipitation_mm=precip_anomaly,
         saturation_pct=saturation,
@@ -910,6 +984,7 @@ def get_flash_flood_risk(
         model_note=model_note,
         segmentation_inundation_pct=segmentation_inundation_pct,
         segmentation_sar_drop_db=segmentation_sar_drop_db,
+        segmentation_source=seg_src,
     )
     result["mode"] = mode
     result["date_window"] = {"start_date": start_date, "end_date": end_date} if (start_date and end_date) else None
@@ -918,10 +993,7 @@ def get_flash_flood_risk(
     result["cache_hit"] = False
     result["warnings"] = warnings
 
-    if len(_GEE_RISK_CACHE) >= _GEE_CACHE_MAX_ITEMS:
-        oldest_key = min(_GEE_RISK_CACHE, key=lambda k: _GEE_RISK_CACHE[k][0])
-        _GEE_RISK_CACHE.pop(oldest_key, None)
-    _GEE_RISK_CACHE[cache_key] = (now_mono, dict(result))
+    _CACHE_DB.set("flood_risk", cache_key, dict(result), _GEE_CACHE_TTL_SEC)
     return result
 
 def get_planetary_alerts (

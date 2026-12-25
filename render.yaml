@@ -16,4 +16,6 @@ services:
         value: ecopulse-gee-sa@tidy-elf-448805-k4.iam.gserviceaccount.com
       - key: GEE_CREDENTIALS_PATH
         sync: false
+      - key: MODEL_FLOOD_TFLITE_PATH
+        value: server/weights/unet_flood_compact_fp16.tflite
 

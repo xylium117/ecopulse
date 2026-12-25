@@ -17,7 +17,9 @@ services:
       # Mapbox token (optional - Leaflet open satellite renderer works without it)
       MAPBOX_TOKEN: ${MAPBOX_TOKEN:-}
       # Path to trained U-Net weights
-      MODEL_WEIGHTS_PATH: /app/server/weights/unet_burn.h5
+      MODEL_WEIGHTS_PATH: /app/server/weights/unet_burn.weights.h5
+      MODEL_FLOOD_WEIGHTS_PATH: /app/server/weights/unet_flood.weights.h5
+      MODEL_FLOOD_TFLITE_PATH: /app/server/weights/unet_flood_compact_fp16.tflite
       CORS_ORIGINS: "*"
     volumes:
       - ./server/weights:/app/server/weights:ro
