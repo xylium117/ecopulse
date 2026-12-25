@@ -1,5 +1,5 @@
 # Core API & Google Earth Engine Runtime
-fastapi==0.115.0
+fastapi==0.168.4
 uvicorn[standard]==0.30.6
 pydantic==2.9.2
 numpy==1.26.4
