@@ -5,6 +5,7 @@ import io
 import logging
 import math
 import os
+import threading
 from typing import Any ,Dict ,List ,Optional ,Tuple
 
 import numpy as np
@@ -20,8 +21,30 @@ DEFAULT_WEIGHTS_PATH =os .environ .get (
 "MODEL_WEIGHTS_PATH",os .path .join (os .path .dirname (__file__ ),"weights","unet_burn.h5")
 )
 DEFAULT_FLOOD_WEIGHTS_PATH =os .environ .get (
-"MODEL_FLOOD_WEIGHTS_PATH",os .path .join (os .path .dirname (__file__ ),"weights","unet_flood.h5")
+"MODEL_FLOOD_WEIGHTS_PATH",os .path .join (os .path .dirname (__file__ ),"weights","unet_flood.weights.h5")
 )
+DEFAULT_FLOOD_TFLITE_PATH =os .environ .get (
+"MODEL_FLOOD_TFLITE_PATH",os .path .join (os .path .dirname (__file__ ),"weights","unet_flood_compact_fp16.tflite")
+)
+
+
+def _load_tflite_interpreter (model_path :str ):
+    """Try lightweight TFLite runtimes first, then fall back to tf.lite.Interpreter."""
+    for mod_name in ("ai_edge_litert.interpreter","tflite_runtime.interpreter"):
+        try :
+            mod =__import__ (mod_name ,fromlist =["Interpreter"])
+            interp =mod .Interpreter (model_path =model_path )
+            interp .allocate_tensors ()
+            return interp
+        except Exception :
+            continue
+    try :
+        import tensorflow as tf
+        interp =tf .lite .Interpreter (model_path =model_path )
+        interp .allocate_tensors ()
+        return interp
+    except Exception :
+        return None
 
 def build_spatiotemporal_unet (
 input_size :int =INPUT_SIZE ,
@@ -91,6 +114,53 @@ time_steps :int =TIME_STEPS ,
     )
     return model
 
+def build_lightweight_spatiotemporal_unet (
+input_size :int =128 ,
+bands :int =INPUT_BANDS ,
+time_steps :int =TIME_STEPS ,
+):
+    """Compact low-latency bi-temporal U-Net (32 -> 64 -> 128, ConvLSTM2D bottleneck 128)."""
+    import tensorflow as tf
+    from tensorflow .keras import layers ,models
+
+    def make_enc (filters :int ):
+        return models .Sequential ([
+        layers .Conv2D (filters ,3 ,padding ="same",activation ="relu"),
+        layers .BatchNormalization (),
+        ])
+
+    def dec_block (x ,filters :int ):
+        x =layers .Conv2D (filters ,3 ,padding ="same",activation ="relu")(x )
+        x =layers .BatchNormalization ()(x )
+        return x
+
+    inputs =layers .Input (shape =(time_steps ,input_size ,input_size ,bands ),name ="pre_post_temporal_stack_compact")
+    e1 =layers .TimeDistributed (make_enc (32 ))(inputs )
+    p1 =layers .TimeDistributed (layers .MaxPooling2D (2 ))(e1 )
+    e2 =layers .TimeDistributed (make_enc (64 ))(p1 )
+    p2 =layers .TimeDistributed (layers .MaxPooling2D (2 ))(e2 )
+    e3 =layers .TimeDistributed (make_enc (128 ))(p2 )
+    p3 =layers .TimeDistributed (layers .MaxPooling2D (2 ))(e3 )
+
+    bn =layers .ConvLSTM2D (128 ,3 ,padding ="same",activation ="relu",return_sequences =False ,name ="temporal_bottleneck_compact")(p3 )
+    bn =layers .BatchNormalization ()(bn )
+
+    s3 =layers .Lambda (lambda x :x [:,-1 ])(e3 )
+    s2 =layers .Lambda (lambda x :x [:,-1 ])(e2 )
+    s1 =layers .Lambda (lambda x :x [:,-1 ])(e1 )
+
+    u3 =layers .Concatenate ()([layers .Conv2DTranspose (128 ,2 ,strides =2 ,padding ="same")(bn ),s3 ])
+    u3 =dec_block (u3 ,128 )
+    u2 =layers .Concatenate ()([layers .Conv2DTranspose (64 ,2 ,strides =2 ,padding ="same")(u3 ),s2 ])
+    u2 =dec_block (u2 ,64 )
+    u1 =layers .Concatenate ()([layers .Conv2DTranspose (32 ,2 ,strides =2 ,padding ="same")(u2 ),s1 ])
+    u1 =dec_block (u1 ,32 )
+
+    outputs =layers .Conv2D (1 ,1 ,activation ="sigmoid",name ="segmentation_probability_compact")(u1 )
+    model =models .Model (inputs ,outputs ,name ="ecopulse_spatiotemporal_unet_compact")
+    model .compile (optimizer =tf .keras .optimizers .Adam (3e-4 ),loss ="binary_crossentropy")
+    return model
+
 class WildfireSegmenter :
     def __init__ (self ,weights_path :str =DEFAULT_WEIGHTS_PATH ):
         self .weights_path =weights_path
@@ -134,10 +204,7 @@ class WildfireSegmenter :
 
         yy ,xx =np .mgrid [0 :INPUT_SIZE ,0 :INPUT_SIZE ]
 
-        try :
-            from server .gee_utils import is_land_region
-        except ImportError :
-            from backend .gee_utils import is_land_region
+        from server.gee_utils import is_land_region
         is_land =is_land_region (center_lat ,center_lon )
 
         if not is_land :
@@ -357,7 +424,7 @@ class WildfireSegmenter :
 
         pair =np .stack ([pre_img ,post_img ],axis =0 )
 
-        # Only invoke the neural network when trained weights are actually loaded.
+        # Restrict neural inference to verified, loaded weights.
         if self ._tf_available and self ._model is not None and self ._weights_loaded :
             batch =np .expand_dims (pair ,axis =0 )
             try :
@@ -510,24 +577,65 @@ class FloodSegmenter :
     Spatio-temporal neural & multi-spectral SAR radar flood inundation and flash flood damage segmenter.
     Self-computes and provides anomalous values directly from the model tensor bottlenecks.
     """
-    def __init__ (self ,weights_path :str =DEFAULT_FLOOD_WEIGHTS_PATH ):
+    def __init__ (self ,weights_path :str =DEFAULT_FLOOD_WEIGHTS_PATH ,tflite_path :str =DEFAULT_FLOOD_TFLITE_PATH ):
         self .weights_path =weights_path
+        self .tflite_path =tflite_path
         self ._model =None
+        self ._tflite_interpreter =None
+        self ._tflite_lock =threading .Lock ()
         self ._tf_available =True
         self ._weights_loaded =False
+        self ._inference_backend ="spectral_algorithmic"
         self ._init_model ()
 
     def _init_model (self ):
-        try :
-            import tensorflow as tf
-            self ._model =build_spatiotemporal_unet ()
-            if os .path .exists (self .weights_path ):
-                self ._model .load_weights (self .weights_path )
+        self ._keras_input_size =INPUT_SIZE
+        if self .tflite_path and os .path .exists (self .tflite_path ):
+            interp =_load_tflite_interpreter (self .tflite_path )
+            if interp is not None :
+                self ._tflite_interpreter =interp
                 self ._weights_loaded =True
-                logger .info ("Loaded spatio-temporal Flood U-Net weights from %s",self .weights_path )
+                self ._inference_backend ="tflite"
+                logger .info ("Loaded TFLite Flood U-Net from %s",self .tflite_path )
+                return
+
+        try :
+            import json
+            import tensorflow as tf
+            arch_pref ="full"
+            manifest_path =os .path .join (os .path .dirname (self .weights_path ),"weights_manifest.json")
+            if os .path .exists (manifest_path ):
+                try :
+                    with open (manifest_path ,"r",encoding ="utf-8")as mf :
+                        arch_pref =(json .load (mf ).get ("validation_metrics")or {}).get ("arch","full")
+                except Exception :
+                    arch_pref ="full"
+
+            if arch_pref =="compact":
+                self ._model =build_lightweight_spatiotemporal_unet (input_size =128 ,bands =INPUT_BANDS ,time_steps =TIME_STEPS )
+                self ._keras_input_size =128
+            else :
+                self ._model =build_spatiotemporal_unet ()
+                self ._keras_input_size =INPUT_SIZE
+
+            if os .path .exists (self .weights_path ):
+                try :
+                    self ._model .load_weights (self .weights_path )
+                except ValueError :
+                    # Fallback if weights were trained with the alternate architecture
+                    if self ._keras_input_size ==INPUT_SIZE :
+                        self ._model =build_lightweight_spatiotemporal_unet (input_size =128 ,bands =INPUT_BANDS ,time_steps =TIME_STEPS )
+                        self ._keras_input_size =128
+                    else :
+                        self ._model =build_spatiotemporal_unet ()
+                        self ._keras_input_size =INPUT_SIZE
+                    self ._model .load_weights (self .weights_path )
+                self ._weights_loaded =True
+                self ._inference_backend ="keras"
+                logger .info ("Loaded spatio-temporal Flood U-Net weights (%s) from %s",self ._keras_input_size ,self .weights_path )
             else :
                 logger .info (
-                "No trained flood weights file at %s. Initializing in demonstration mode.",self .weights_path
+                "No trained flood weights file at %s. Initializing in algorithmic fallback mode.",self .weights_path
                 )
         except Exception as exc :
             self ._tf_available =False
@@ -544,8 +652,18 @@ class FloodSegmenter :
                 manifest_metrics = manifest.get("validation_metrics")
             except Exception:
                 manifest_metrics = None
+        engine_label = (
+            "ConvLSTM2D U-Net (TFLite FP16)"
+            if self ._inference_backend =="tflite"
+            else (
+                "ConvLSTM2D U-Net (TensorFlow/Keras)"
+                if self ._tf_available
+                else "Deterministic SAR/MNDWI Spectral Segmenter"
+            )
+        )
         return {
-        "engine":"TensorFlow 2.x (Spatio-Temporal Flood U-Net)"if self ._tf_available else "Algorithmic SAR/MNDWI Segmenter",
+        "engine":engine_label ,
+        "inference_backend":self ._inference_backend ,
         "weights_loaded":self ._weights_loaded ,
         "validation_metrics":manifest_metrics ,
         "spatial_resolution":"10m Sentinel-2 MSI / 10m Sentinel-1 SAR (C-Band)",
@@ -564,10 +682,7 @@ class FloodSegmenter :
 
         yy ,xx =np .mgrid [0 :INPUT_SIZE ,0 :INPUT_SIZE ]
 
-        try :
-            from server .gee_utils import is_land_region
-        except ImportError :
-            from backend .gee_utils import is_land_region
+        from server.gee_utils import is_land_region
         is_land =is_land_region (center_lat ,center_lon )
 
         if not is_land :
@@ -616,10 +731,7 @@ class FloodSegmenter :
 
         post =pre .copy ()
 
-        try :
-            from server .gee_utils import get_flash_flood_risk
-        except ImportError :
-            from backend .gee_utils import get_flash_flood_risk
+        from server.gee_utils import get_flash_flood_risk
         risk_data =get_flash_flood_risk (bbox )
         ffsi =float (risk_data .get ("flash_flood_susceptibility_pct",50.0 ))
 
@@ -829,11 +941,46 @@ class FloodSegmenter :
 
         spectral_water_diff =(post_img [...,2 ]-pre_img [...,2 ])*1.6 +(pre_img [...,0 ]-post_img [...,0 ])*0.8
 
-        # Only invoke the neural network when trained weights are actually loaded.
-        if self ._tf_available and self ._model is not None and self ._weights_loaded :
-            batch =np .expand_dims (pair ,axis =0 )
+        # Prefer TFLite FP16 runtime when available, then trained Keras, then deterministic SAR/MNDWI.
+        if self ._tflite_interpreter is not None :
             try :
-                raw_prob =self ._model .predict (batch ,verbose =0 )[0 ,...,0 ]
+                in_det =self ._tflite_interpreter .get_input_details ()[0 ]
+                out_det =self ._tflite_interpreter .get_output_details ()[0 ]
+                req_shape =in_det .get ("shape")
+                t_pair =pair
+                if req_shape is not None and len (req_shape )==5 and (req_shape [2 ]!=pair .shape [1 ]or req_shape [3 ]!=pair .shape [2 ]):
+                    h_req ,w_req =int (req_shape [2 ]),int (req_shape [3 ])
+                    t_pair =np .stack ([
+                        np .stack ([np .array (Image .fromarray (pair [t ,...,c ]).resize ((w_req ,h_req ),Image .BILINEAR )) for c in range (pair .shape [-1 ])],axis =-1 )
+                        for t in range (pair .shape [0 ])
+                    ],axis =0 ).astype (np .float32 )
+                batch =np .expand_dims (t_pair ,axis =0 ).astype (np .float32 )
+                with self ._tflite_lock :
+                    self ._tflite_interpreter .set_tensor (in_det ["index"],batch )
+                    self ._tflite_interpreter .invoke ()
+                    out_prob =self ._tflite_interpreter .get_tensor (out_det ["index"])[0 ,...,0 ]
+                if out_prob .shape !=(INPUT_SIZE ,INPUT_SIZE ):
+                    out_prob =np .array (Image .fromarray (out_prob ).resize ((INPUT_SIZE ,INPUT_SIZE ),Image .BILINEAR ),dtype =np .float32 )
+                raw_prob =out_prob
+                data_source ="spatiotemporal_flood_unet_tflite"
+            except Exception as exc :
+                logger .warning ("TFLite predict exception (%s); fallback to algorithmic MNDWI segmenter.",exc )
+                raw_prob =1.0 /(1.0 +np .exp (-14.0 *(spectral_water_diff -0.18 )))
+                data_source ="algorithmic_sar_mndwi_fallback"
+        elif self ._tf_available and self ._model is not None and self ._weights_loaded :
+            k_size =getattr (self ,"_keras_input_size",INPUT_SIZE )
+            k_pair =pair
+            if k_size !=pair .shape [1 ]or k_size !=pair .shape [2 ]:
+                k_pair =np .stack ([
+                    np .stack ([np .array (Image .fromarray (pair [t ,...,c ]).resize ((k_size ,k_size ),Image .BILINEAR )) for c in range (pair .shape [-1 ])],axis =-1 )
+                    for t in range (pair .shape [0 ])
+                ],axis =0 ).astype (np .float32 )
+            batch =np .expand_dims (k_pair ,axis =0 )
+            try :
+                out_prob =self ._model .predict (batch ,verbose =0 )[0 ,...,0 ]
+                if out_prob .shape !=(INPUT_SIZE ,INPUT_SIZE ):
+                    out_prob =np .array (Image .fromarray (out_prob ).resize ((INPUT_SIZE ,INPUT_SIZE ),Image .BILINEAR ),dtype =np .float32 )
+                raw_prob =out_prob
                 data_source = "spatiotemporal_flood_unet_trained"
             except Exception as exc :
                 logger .warning ("TensorFlow predict exception (%s); fallback to algorithmic MNDWI segmenter.",exc )
@@ -877,7 +1024,7 @@ class FloodSegmenter :
         computed_conf_pct = round(max(50.0, min(99.5, 50.0 + mean_margin * 49.5)), 1)
         conf_label = (
             f"{computed_conf_pct}% (Trained U-Net probability margin)"
-            if data_source == "spatiotemporal_flood_unet_trained"
+            if data_source in ("spatiotemporal_flood_unet_trained", "spatiotemporal_flood_unet_tflite")
             else f"{computed_conf_pct}% (Algorithmic SAR/MNDWI margin; untrained)"
         )
 

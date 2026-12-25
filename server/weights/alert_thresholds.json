@@ -1,24 +1,25 @@
 {
-  "calibrated_at": "2026-12-23T11:44:35.242489+00:00",
-  "source_csv": "scored_events.csv",
-  "n_events": 10,
-  "n_emergencies": 5,
+  "calibrated_at": "2026-12-25T11:08:59.078454+00:00",
+  "source_csv": "geo_features.csv",
+  "calibration_mode": "out_of_fold_spatial_block_cv",
+  "n_events": 209,
+  "n_emergencies": 104,
   "thresholds": {
-    "watch_min_ffsi": 20.0,
-    "warning_min_ffsi": 29.5,
-    "emergency_min_ffsi": 47.5
+    "watch_min_ffsi": 24.0,
+    "warning_min_ffsi": 39.0,
+    "emergency_min_ffsi": 57.0
   },
   "optimal_operating_point": {
-    "threshold": 29.5,
-    "tpr": 1.0,
-    "fpr": 0.0,
-    "youden_j": 1.0,
-    "precision": 1.0,
-    "recall": 1.0,
-    "f1": 1.0,
-    "tp": 5,
-    "fp": 0,
-    "fn": 0,
-    "tn": 5
+    "threshold": 39.0,
+    "tpr": 0.6923,
+    "fpr": 0.2762,
+    "youden_j": 0.4161,
+    "precision": 0.7129,
+    "recall": 0.6923,
+    "f1": 0.7024,
+    "tp": 72,
+    "fp": 29,
+    "fn": 32,
+    "tn": 76
   }
 }

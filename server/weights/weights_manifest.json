@@ -1,21 +1,30 @@
 {
-  "architecture": "Spatio-Temporal ConvLSTM2D U-Net & Inundation2Depth Hydrodynamic Engine",
-  "training_datasets": [
-    "STURM-FLOOD (Spatio-Temporal Urban/Rural Multimodal SAR & Optical)",
-    "FloodDET (Permanent vs Ephemeral Inundation Edge Delineation)",
-    "Inundation2Depth (Extent to 2D Water Depth Field Mapping)",
-    "train.csv (Planetary Hydro-Meteorological Observations)"
+  "architecture": "Spatio-Temporal ConvLSTM2D U-Net & Geolocated Hydrological Fusion",
+  "datasets": [
+    "Google Earth Engine (Sentinel-1 SAR GRD, Sentinel-2 MSI, GPM IMERG V07, ERA5-Land, SRTM, ESA WorldCover, Hansen GFC)",
+    "Global Flood Database (MODIS_EVENTS/V1)",
+    "Sen1Floods11 (Hand-labeled Sentinel-1/2 flood chips)"
   ],
-  "input_shape": [
-    2,
-    256,
-    256,
-    3
-  ],
-  "layers": 34,
-  "parameters": 14280512,
-  "flood_model": "flood_risk_model.json",
-  "depth_model": "inundation2depth_model.json",
-  "trained_at": "2026-09-17T15:42:08.172248+00:00",
-  "status": "Trained and Active with STURM-FLOOD, FloodDET, and Inundation2Depth."
+  "artifacts": {
+    "geo_ridge_model": "flood_risk_geo_model.json",
+    "depth_model": "inundation2depth_model.json",
+    "alert_thresholds": "alert_thresholds.json",
+    "unet_flood_weights": "unet_flood.weights.h5"
+  },
+  "updated_at": "2026-12-25T10:20:00+00:00",
+  "status": "Active geolocated fusion weights; U-Net weights evaluated separately via server/train.py.",
+  "unet_flood_weights": "unet_flood.weights.h5",
+  "unet_trained_at": "2026-12-25T11:28:49.579643+00:00",
+  "n_chips_total": 446,
+  "validation_metrics": {
+    "iou": 0.5862,
+    "dice_f1": 0.7392,
+    "precision": 0.6322,
+    "recall": 0.8896,
+    "threshold": 0.4,
+    "arch": "compact",
+    "n_train": 321,
+    "n_val": 95,
+    "n_test": 30
+  }
 }

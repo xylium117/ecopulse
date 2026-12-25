@@ -1,9 +1,12 @@
 {
-  "model_type": "Geolocated Hydrological Ridge Model (Spatial Block CV)",
-  "trained_at": "2026-12-23T11:34:41.174376+00:00",
+  "model_type": "Geolocated Standardized Ridge (Spatial Block CV)",
+  "trained_at": "2026-12-25T11:08:57.112490+00:00",
   "source_csv": "geo_features.csv",
-  "n_samples": 10,
-  "n_basins": 10,
+  "n_samples": 209,
+  "n_basins": 209,
+  "standardized": true,
+  "uses_interactions": false,
+  "best_lambda": 25.0,
   "feature_names": [
     "gpm_imerg_precip_mm",
     "s1_vv_drop_db",
@@ -15,22 +18,63 @@
     "soil_moisture_pct",
     "forest_loss_pct"
   ],
-  "intercept": -0.002668,
+  "feature_means": {
+    "gpm_imerg_precip_mm": 84.196507,
+    "s1_vv_drop_db": 0.108459,
+    "s2_mndwi_mean": -0.229811,
+    "s2_ndvi_mean": 0.291875,
+    "srtm_slope_deg": 1.702584,
+    "twi": 15.023397,
+    "hand_m": 2.575311,
+    "soil_moisture_pct": 76.105311,
+    "forest_loss_pct": 16.102727
+  },
+  "feature_stds": {
+    "gpm_imerg_precip_mm": 104.300379,
+    "s1_vv_drop_db": 1.945974,
+    "s2_mndwi_mean": 0.303745,
+    "s2_ndvi_mean": 0.252207,
+    "srtm_slope_deg": 1.941594,
+    "twi": 0.543451,
+    "hand_m": 0.197006,
+    "soil_moisture_pct": 24.790541,
+    "forest_loss_pct": 24.542828
+  },
+  "intercept": 0.402866,
   "weights": {
-    "gpm_imerg_precip_mm": 0.000406,
-    "s1_vv_drop_db": -0.011415,
-    "s2_mndwi_mean": -0.027657,
-    "s2_ndvi_mean": -0.430399,
-    "srtm_slope_deg": -0.012372,
-    "twi": -0.001794,
-    "hand_m": 0.017566,
-    "soil_moisture_pct": 0.008173,
-    "forest_loss_pct": 0.001732
+    "gpm_imerg_precip_mm": 0.105707,
+    "s1_vv_drop_db": 0.02703,
+    "s2_mndwi_mean": 0.006659,
+    "s2_ndvi_mean": 0.030922,
+    "srtm_slope_deg": -0.000323,
+    "twi": 0.001117,
+    "hand_m": -0.000549,
+    "soil_moisture_pct": 0.073102,
+    "forest_loss_pct": -0.023172
   },
   "validation_metrics": {
-    "spatial_cv_rmse": 0.24452,
-    "spatial_cv_mae": 0.20952,
-    "spatial_cv_r2": 0.0742
+    "spatial_cv_rmse": 0.28398,
+    "spatial_cv_mae": 0.25545,
+    "spatial_cv_r2": 0.2327
   },
-  "status": "trained_geolocated"
+  "comparison": {
+    "plain_ridge": {
+      "spatial_cv_rmse": 0.28512,
+      "spatial_cv_mae": 0.2528,
+      "spatial_cv_r2": 0.2265
+    },
+    "standardized_ridge": {
+      "lambda": 25.0,
+      "spatial_cv_rmse": 0.28398,
+      "spatial_cv_mae": 0.25545,
+      "spatial_cv_r2": 0.2327
+    },
+    "standardized_ridge_interactions": {
+      "lambda": 100.0,
+      "spatial_cv_rmse": 0.28605,
+      "spatial_cv_mae": 0.26298,
+      "spatial_cv_r2": 0.2214
+    }
+  },
+  "status": "trained_geolocated_upgraded"
 }
