@@ -7,7 +7,7 @@ Pillow==10.4.0
 mercantile==1.2.1
 python-multipart==0.0.9
 python-dotenv==1.2.4
-earthengine-api==1.1.2
+earthengine-api==1.7.57
 httpx==0.29.0
 
 # Model Training, GeoTIFF Preparation & Spatial CV (optional for API-only deployments)
