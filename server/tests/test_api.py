@@ -3,14 +3,9 @@ import pytest
 from PIL import Image
 from fastapi .testclient import TestClient
 
-try :
-    from server .app import app
-    from server import gee_utils
-    from server .model import FloodSegmenter ,WildfireSegmenter
-except ImportError :
-    from backend .app import app
-    from backend import gee_utils
-    from backend .model import FloodSegmenter ,WildfireSegmenter
+from server.app import app
+from server import gee_utils
+from server.model import FloodSegmenter, WildfireSegmenter
 
 client =TestClient (app )
 
@@ -31,6 +26,7 @@ def test_config_endpoint ():
     assert "mapbox_token_configured"in data
     assert "flash_flood"in data ["supported_hazards"]
 
+@pytest.mark.live_gee
 def test_metrics_endpoint_global ():
     response =client .get ("/api/metrics")
     assert response .status_code ==200
@@ -43,6 +39,7 @@ def test_metrics_endpoint_global ():
     assert "planetary_flood_risk_index"in data
     assert "active_anomalies_flagged"in data
 
+@pytest.mark.live_gee
 def test_metrics_endpoint_with_viewport_bounds ():
     params ={
     "lon_min":-65.0 ,
@@ -56,6 +53,7 @@ def test_metrics_endpoint_with_viewport_bounds ():
     assert data ["active_anomalies_flagged"]>=0
     assert float (data ["carbon_flux_rate"])is not None
 
+@pytest.mark.live_gee
 def test_ndvi_endpoint_valid ():
     params ={
     "lon_min":-63.2 ,
@@ -106,6 +104,7 @@ def test_ndvi_endpoint_inverted_dates ():
     assert response .status_code ==400
     assert "start_date must be before end_date"in response .json ()["detail"]
 
+@pytest.mark.live_gee
 def test_drought_endpoint_valid ():
     params ={
     "lon_min":-63.2 ,
@@ -133,6 +132,7 @@ def test_drought_endpoint_invalid_coords ():
     response =client .get ("/api/drought",params =params )
     assert response .status_code ==400
 
+@pytest.mark.live_gee
 def test_flood_risk_endpoint_valid ():
     params ={
     "lon_min":85.0 ,
@@ -244,6 +244,7 @@ def test_wildfire_inference_viewport_scan ():
     assert "severity_level"in data
     assert data ["burned_area_hectares"]>0
 
+@pytest.mark.live_gee
 @pytest .mark .parametrize ("preset_name",["nepal","indo_gangetic","indian_subcontinent","valencia","bangladesh"])
 def test_flood_inference_presets (preset_name ):
     response =client .post (f"/api/inference/flood?preset={preset_name }")
@@ -263,6 +264,7 @@ def test_flood_inference_presets (preset_name ):
     assert "overlay_b64"in data ["visuals"]
     assert "geojson"in data
 
+@pytest.mark.live_gee
 def test_flood_risk_deforestation_parameter ():
     params ={
     "lon_min":85.0 ,
@@ -309,6 +311,7 @@ def test_ocean_exclusion_zero_risk ():
     assert infer_res .status_code ==200
     assert infer_res .json ()["burned_area_hectares"]==0.0
 
+@pytest.mark.live_gee
 def test_flood_inference_viewport_scan ():
     params ={
     "preset":"viewport",
@@ -341,6 +344,7 @@ def test_default_tile_route ():
     assert response .status_code ==200
     assert response .headers ["content-type"]=="image/png"
 
+@pytest.mark.live_gee
 def test_export_endpoint ():
     response =client .get ("/api/export?region=Bagmati%20Basin")
     assert response .status_code ==200
@@ -375,6 +379,7 @@ def test_flag_anomalies_zscore ():
     assert flagged [-1 ]["anomaly"]is True
     assert flagged [0 ]["anomaly"]is False
 
+@pytest.mark.live_gee
 def test_distinct_severity_levels ():
 
     nepal_res =client .post ("/api/inference/flood?preset=nepal")
@@ -392,3 +397,80 @@ def test_distinct_severity_levels ():
     ocean_res =client .post ("/api/inference/flood?preset=viewport&lon_min=-145.0&lat_min=-2.0&lon_max=-140.0&lat_max=2.0")
     assert ocean_res .status_code ==200
     assert "NONE"in ocean_res .json ()["severity_level"]
+
+
+@pytest.mark.live_gee
+def test_live_gee_event_replay_4engine_fusion_and_sqlite_cache():
+    params = {
+        "lon_min": 85.2,
+        "lat_min": 26.8,
+        "lon_max": 86.1,
+        "lat_max": 27.6,
+        "mode": "event_replay",
+        "start_date": "2024-09-25",
+        "end_date": "2024-10-05",
+    }
+    r1 = client.get("/api/flood/risk", params=params)
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["is_live"] is True
+    assert d1["data_source"] == "live_google_earth_engine"
+    fb = d1["fusion_breakdown"]
+    assert fb["ffg_raw_score"] is not None
+    assert fb["ridge_score"] is not None
+    assert fb["depth_score"] is not None
+    assert fb["segmentation_score"] is not None
+    assert fb["segmentation_source"] == "gee_sar_mndwi_basin"
+
+    r2 = client.get("/api/flood/risk", params=params)
+    assert r2.status_code == 200
+    assert r2.json()["cache_hit"] is True
+
+
+@pytest.mark.live_gee
+def test_live_gee_flood_forecast_endpoint():
+    params = {
+        "lon_min": 85.2,
+        "lat_min": 26.8,
+        "lon_max": 86.1,
+        "lat_max": 27.6,
+        "lead_hours": 24,
+    }
+    res = client.get("/api/flood/forecast", params=params)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["lead_hours"] == 24
+    assert "assessment" in data
+    assert 0.0 <= data["assessment"]["flash_flood_susceptibility_pct"] <= 100.0
+
+
+@pytest.mark.live_gee
+def test_live_gee_sar_delta_monsoon_vs_arid_contrast():
+    nepal = client.get(
+        "/api/flood/risk",
+        params={
+            "lon_min": 85.2,
+            "lat_min": 26.8,
+            "lon_max": 86.1,
+            "lat_max": 27.6,
+            "mode": "event_replay",
+            "start_date": "2024-09-25",
+            "end_date": "2024-10-05",
+        },
+    )
+    sahara = client.get(
+        "/api/flood/risk",
+        params={
+            "lon_min": 2.0,
+            "lat_min": 26.0,
+            "lon_max": 3.0,
+            "lat_max": 27.0,
+            "mode": "event_replay",
+            "start_date": "2024-01-10",
+            "end_date": "2024-01-20",
+        },
+    )
+    assert nepal.status_code == 200 and sahara.status_code == 200
+    dn, ds = nepal.json(), sahara.json()
+    assert dn["is_live"] is True and ds["is_live"] is True
+    assert dn["flash_flood_susceptibility_pct"] > ds["flash_flood_susceptibility_pct"] + 20.0

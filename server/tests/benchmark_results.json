@@ -1,0 +1,711 @@
+{
+  "timestamp_utc": "2026-12-25T10:48:37.123989+00:00",
+  "active_geo_model": {
+    "model_type": "Geolocated Standardized Ridge + Interactions (Spatial Block CV)",
+    "trained_at": "2026-12-23T14:55:41.336864+00:00",
+    "source_csv": "geo_features_120.csv",
+    "n_samples": 98,
+    "n_basins": 98,
+    "standardized": true,
+    "uses_interactions": true,
+    "best_lambda": 0.05,
+    "feature_names": [
+      "gpm_imerg_precip_mm",
+      "s1_vv_drop_db",
+      "s2_mndwi_mean",
+      "s2_ndvi_mean",
+      "srtm_slope_deg",
+      "twi",
+      "hand_m",
+      "soil_moisture_pct",
+      "forest_loss_pct",
+      "precip_x_soil_moisture",
+      "precip_x_twi",
+      "precip_x_neg_sar_delta",
+      "soil_x_mndwi"
+    ],
+    "feature_means": {
+      "gpm_imerg_precip_mm": 104.822143,
+      "s1_vv_drop_db": 0.477255,
+      "s2_mndwi_mean": -0.280204,
+      "s2_ndvi_mean": 0.361085,
+      "srtm_slope_deg": 2.207755,
+      "twi": 14.881837,
+      "hand_m": 2.62602,
+      "soil_moisture_pct": 74.496224,
+      "forest_loss_pct": 13.106633,
+      "precip_x_soil_moisture": 92.144859,
+      "precip_x_twi": 87.260581,
+      "precip_x_neg_sar_delta": 22.369294,
+      "soil_x_mndwi": -0.193465
+    },
+    "feature_stds": {
+      "gpm_imerg_precip_mm": 126.078191,
+      "s1_vv_drop_db": 1.723898,
+      "s2_mndwi_mean": 0.294853,
+      "s2_ndvi_mean": 0.231799,
+      "srtm_slope_deg": 2.558821,
+      "twi": 0.716063,
+      "hand_m": 0.259095,
+      "soil_moisture_pct": 26.832743,
+      "forest_loss_pct": 21.309392,
+      "precip_x_soil_moisture": 120.513055,
+      "precip_x_twi": 105.934381,
+      "precip_x_neg_sar_delta": 90.056803,
+      "soil_x_mndwi": 0.255954
+    },
+    "intercept": 0.640296,
+    "weights": {
+      "gpm_imerg_precip_mm": 0.581194,
+      "s1_vv_drop_db": -0.014678,
+      "s2_mndwi_mean": -0.017316,
+      "s2_ndvi_mean": 0.017191,
+      "srtm_slope_deg": -0.078814,
+      "twi": 0.011253,
+      "hand_m": 0.068711,
+      "soil_moisture_pct": 0.198644,
+      "forest_loss_pct": -0.020714,
+      "precip_x_soil_moisture": -0.611802,
+      "precip_x_twi": 0.057759,
+      "precip_x_neg_sar_delta": -0.005945,
+      "soil_x_mndwi": 0.042053
+    },
+    "validation_metrics": {
+      "spatial_cv_rmse": 0.13691,
+      "spatial_cv_mae": 0.09986,
+      "spatial_cv_r2": 0.6629
+    },
+    "comparison": {
+      "plain_ridge": {
+        "spatial_cv_rmse": 0.1536,
+        "spatial_cv_mae": 0.12197,
+        "spatial_cv_r2": 0.5757
+      },
+      "standardized_ridge": {
+        "lambda": 5.0,
+        "spatial_cv_rmse": 0.15273,
+        "spatial_cv_mae": 0.1213,
+        "spatial_cv_r2": 0.5805
+      },
+      "standardized_ridge_interactions": {
+        "lambda": 0.05,
+        "spatial_cv_rmse": 0.13691,
+        "spatial_cv_mae": 0.09986,
+        "spatial_cv_r2": 0.6629
+      }
+    },
+    "status": "trained_geolocated_upgraded"
+  },
+  "gee_network_latency": {
+    "cold_mean_ms": null,
+    "cached_mean_ms": 66.417,
+    "n_cold": 0,
+    "n_cached": 20
+  },
+  "statistical_accuracy": {
+    "ecopulse_multi_sensor_ml": {
+      "mae": 10.42,
+      "rmse": 13.57,
+      "r": 0.8929,
+      "r2": 0.7148,
+      "nse": 0.7148,
+      "kge": 0.8351
+    },
+    "usda_scs_cn": {
+      "mae": 19.65,
+      "rmse": 22.68,
+      "r": 0.7701,
+      "r2": 0.2034,
+      "nse": 0.2034,
+      "kge": 0.639
+    },
+    "topmodel_saturation": {
+      "mae": 14.93,
+      "rmse": 18.64,
+      "r": 0.8473,
+      "r2": 0.462,
+      "nse": 0.462,
+      "kge": 0.5923
+    },
+    "green_ampt_infil": {
+      "mae": 26.36,
+      "rmse": 30.17,
+      "r": 0.8252,
+      "r2": -0.4096,
+      "nse": -0.4096,
+      "kge": 0.5143
+    },
+    "snyder_unit_hydrograph": {
+      "mae": 33.32,
+      "rmse": 38.32,
+      "r": 0.765,
+      "r2": -1.2735,
+      "nse": -1.2735,
+      "kge": 0.3231
+    },
+    "muskingum_routing": {
+      "mae": 47.46,
+      "rmse": 50.57,
+      "r": 0.7555,
+      "r2": -2.9603,
+      "nse": -2.9603,
+      "kge": 0.0403
+    },
+    "rational_method": {
+      "mae": 41.5,
+      "rmse": 44.12,
+      "r": 0.8083,
+      "r2": -2.0144,
+      "nse": -2.0144,
+      "kge": 0.2325
+    },
+    "linear_reservoir": {
+      "mae": 37.19,
+      "rmse": 39.53,
+      "r": 0.9287,
+      "r2": -1.4195,
+      "nse": -1.4195,
+      "kge": 0.2209
+    }
+  },
+  "event_detection_metrics": {
+    "ecopulse_multi_sensor_ml": {
+      "precision": 1.0,
+      "recall": 0.8,
+      "f1_score": 0.889,
+      "csi": 0.8,
+      "far": 0.0,
+      "roc_auc": 1.0,
+      "tp": 4,
+      "fp": 0,
+      "fn": 1,
+      "tn": 5
+    },
+    "usda_scs_cn": {
+      "precision": 1.0,
+      "recall": 0.8,
+      "f1_score": 0.889,
+      "csi": 0.8,
+      "far": 0.0,
+      "roc_auc": 1.0,
+      "tp": 4,
+      "fp": 0,
+      "fn": 1,
+      "tn": 5
+    },
+    "topmodel_saturation": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "f1_score": 0.667,
+      "csi": 0.5,
+      "far": 0.5,
+      "roc_auc": 1.0,
+      "tp": 5,
+      "fp": 5,
+      "fn": 0,
+      "tn": 0
+    },
+    "green_ampt_infil": {
+      "precision": 1.0,
+      "recall": 0.4,
+      "f1_score": 0.571,
+      "csi": 0.4,
+      "far": 0.0,
+      "roc_auc": 1.0,
+      "tp": 2,
+      "fp": 0,
+      "fn": 3,
+      "tn": 5
+    },
+    "snyder_unit_hydrograph": {
+      "precision": 1.0,
+      "recall": 0.6,
+      "f1_score": 0.75,
+      "csi": 0.6,
+      "far": 0.0,
+      "roc_auc": 1.0,
+      "tp": 3,
+      "fp": 0,
+      "fn": 2,
+      "tn": 5
+    },
+    "muskingum_routing": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1_score": 0.0,
+      "csi": 0.0,
+      "far": 0.0,
+      "roc_auc": 1.0,
+      "tp": 0,
+      "fp": 0,
+      "fn": 5,
+      "tn": 5
+    },
+    "rational_method": {
+      "precision": 1.0,
+      "recall": 0.2,
+      "f1_score": 0.333,
+      "csi": 0.2,
+      "far": 0.0,
+      "roc_auc": 1.0,
+      "tp": 1,
+      "fp": 0,
+      "fn": 4,
+      "tn": 5
+    },
+    "linear_reservoir": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1_score": 0.0,
+      "csi": 0.0,
+      "far": 0.0,
+      "roc_auc": 1.0,
+      "tp": 0,
+      "fp": 0,
+      "fn": 5,
+      "tn": 5
+    }
+  },
+  "computational_latency": {
+    "ecopulse_multi_sensor_ml": {
+      "mean_ms": 0.4362,
+      "median_p50_ms": 0.3969,
+      "p95_ms": 0.6938,
+      "p99_ms": 1.1831,
+      "min_ms": 0.328,
+      "max_ms": 1.3429,
+      "throughput_qps": 2292.5
+    },
+    "usda_scs_cn": {
+      "mean_ms": 0.0159,
+      "median_p50_ms": 0.0142,
+      "p95_ms": 0.022,
+      "p99_ms": 0.0554,
+      "min_ms": 0.0104,
+      "max_ms": 0.1357,
+      "throughput_qps": 62709.0
+    },
+    "topmodel_saturation": {
+      "mean_ms": 0.0127,
+      "median_p50_ms": 0.0112,
+      "p95_ms": 0.0171,
+      "p99_ms": 0.0678,
+      "min_ms": 0.0058,
+      "max_ms": 0.0817,
+      "throughput_qps": 78891.0
+    },
+    "green_ampt_infil": {
+      "mean_ms": 0.0186,
+      "median_p50_ms": 0.0162,
+      "p95_ms": 0.0243,
+      "p99_ms": 0.1153,
+      "min_ms": 0.0046,
+      "max_ms": 0.1438,
+      "throughput_qps": 53825.5
+    },
+    "snyder_unit_hydrograph": {
+      "mean_ms": 0.0106,
+      "median_p50_ms": 0.0092,
+      "p95_ms": 0.0134,
+      "p99_ms": 0.0704,
+      "min_ms": 0.0034,
+      "max_ms": 0.0913,
+      "throughput_qps": 94107.1
+    },
+    "muskingum_routing": {
+      "mean_ms": 0.0266,
+      "median_p50_ms": 0.0226,
+      "p95_ms": 0.0311,
+      "p99_ms": 0.1897,
+      "min_ms": 0.0083,
+      "max_ms": 0.2766,
+      "throughput_qps": 37542.9
+    },
+    "rational_method": {
+      "mean_ms": 0.0118,
+      "median_p50_ms": 0.0112,
+      "p95_ms": 0.0169,
+      "p99_ms": 0.0225,
+      "min_ms": 0.0029,
+      "max_ms": 0.0885,
+      "throughput_qps": 84609.2
+    },
+    "linear_reservoir": {
+      "mean_ms": 0.0232,
+      "median_p50_ms": 0.0218,
+      "p95_ms": 0.0296,
+      "p99_ms": 0.0559,
+      "min_ms": 0.0052,
+      "max_ms": 0.2509,
+      "throughput_qps": 43050.4
+    }
+  },
+  "model_rankings": [
+    {
+      "key": "ecopulse_multi_sensor_ml",
+      "model_name": "EcoPulse Multi-Source Ensemble (EMHE)",
+      "kge": 0.8351,
+      "nse": 0.7148,
+      "rmse": 13.57,
+      "roc_auc": 1.0,
+      "f1_score": 0.889,
+      "csi": 0.8,
+      "far": 0.0,
+      "mean_latency_ms": 0.4362,
+      "rank": 1
+    },
+    {
+      "key": "usda_scs_cn",
+      "model_name": "USDA SCS-CN Empirical (NEH-4)",
+      "kge": 0.639,
+      "nse": 0.2034,
+      "rmse": 22.68,
+      "roc_auc": 1.0,
+      "f1_score": 0.889,
+      "csi": 0.8,
+      "far": 0.0,
+      "mean_latency_ms": 0.0159,
+      "rank": 2
+    },
+    {
+      "key": "topmodel_saturation",
+      "model_name": "TOPMODEL Topographic Wetness",
+      "kge": 0.5923,
+      "nse": 0.462,
+      "rmse": 18.64,
+      "roc_auc": 1.0,
+      "f1_score": 0.667,
+      "csi": 0.5,
+      "far": 0.5,
+      "mean_latency_ms": 0.0127,
+      "rank": 3
+    },
+    {
+      "key": "green_ampt_infil",
+      "model_name": "Green-Ampt Physical Infiltration",
+      "kge": 0.5143,
+      "nse": -0.4096,
+      "rmse": 30.17,
+      "roc_auc": 1.0,
+      "f1_score": 0.571,
+      "csi": 0.4,
+      "far": 0.0,
+      "mean_latency_ms": 0.0186,
+      "rank": 4
+    },
+    {
+      "key": "snyder_unit_hydrograph",
+      "model_name": "Snyder Synthetic Unit Hydrograph",
+      "kge": 0.3231,
+      "nse": -1.2735,
+      "rmse": 38.32,
+      "roc_auc": 1.0,
+      "f1_score": 0.75,
+      "csi": 0.6,
+      "far": 0.0,
+      "mean_latency_ms": 0.0106,
+      "rank": 5
+    },
+    {
+      "key": "rational_method",
+      "model_name": "Rational Method (ASCE Peak)",
+      "kge": 0.2325,
+      "nse": -2.0144,
+      "rmse": 44.12,
+      "roc_auc": 1.0,
+      "f1_score": 0.333,
+      "csi": 0.2,
+      "far": 0.0,
+      "mean_latency_ms": 0.0118,
+      "rank": 6
+    },
+    {
+      "key": "linear_reservoir",
+      "model_name": "Linear Reservoir Lumped Hydrograph",
+      "kge": 0.2209,
+      "nse": -1.4195,
+      "rmse": 39.53,
+      "roc_auc": 1.0,
+      "f1_score": 0.0,
+      "csi": 0.0,
+      "far": 0.0,
+      "mean_latency_ms": 0.0232,
+      "rank": 7
+    },
+    {
+      "key": "muskingum_routing",
+      "model_name": "Muskingum Flood Wave Routing",
+      "kge": 0.0403,
+      "nse": -2.9603,
+      "rmse": 50.57,
+      "roc_auc": 1.0,
+      "f1_score": 0.0,
+      "csi": 0.0,
+      "far": 0.0,
+      "mean_latency_ms": 0.0266,
+      "rank": 8
+    }
+  ],
+  "detailed_region_results": [
+    {
+      "region_id": "nepal_koshi",
+      "region_name": "Nepal & Tibet Mountain Basin (Koshi / Bagmati)",
+      "ground_truth_ffsi": 86.5,
+      "ecopulse_ffsi": 88.3,
+      "ecopulse_precip_anom": 294.9,
+      "ecopulse_class": "Flash Flood Emergency",
+      "is_live": true,
+      "fusion_breakdown": {
+        "ffg_raw_score": 79.14,
+        "ridge_score": 94.75,
+        "depth_score": 100.0,
+        "segmentation_score": 100.0,
+        "weights": {
+          "ffg": 0.5,
+          "ridge": 0.25,
+          "depth": 0.15,
+          "segmentation": 0.1
+        }
+      },
+      "scs_cn_ffsi": 52.7,
+      "topmodel_ffsi": 100.0,
+      "green_ampt_ffsi": 73.9,
+      "snyder_suh_ffsi": 74.9,
+      "rational_ffsi": 46.7
+    },
+    {
+      "region_id": "india_gangetic",
+      "region_name": "India Indo-Gangetic Corridor (Bihar Floodplain)",
+      "ground_truth_ffsi": 79.2,
+      "ecopulse_ffsi": 48.4,
+      "ecopulse_precip_anom": 55.9,
+      "ecopulse_class": "Flash Flood Emergency",
+      "is_live": true,
+      "fusion_breakdown": {
+        "ffg_raw_score": 43.78,
+        "ridge_score": 36.01,
+        "depth_score": 50.86,
+        "segmentation_score": 98.53,
+        "weights": {
+          "ffg": 0.5,
+          "ridge": 0.25,
+          "depth": 0.15,
+          "segmentation": 0.1
+        }
+      },
+      "scs_cn_ffsi": 46.7,
+      "topmodel_ffsi": 69.0,
+      "green_ampt_ffsi": 23.7,
+      "snyder_suh_ffsi": 8.2,
+      "rational_ffsi": 12.2
+    },
+    {
+      "region_id": "valencia_dana",
+      "region_name": "Valencia DANA Flash Flood Basin, Spain",
+      "ground_truth_ffsi": 81.4,
+      "ecopulse_ffsi": 68.2,
+      "ecopulse_precip_anom": 91.4,
+      "ecopulse_class": "Flash Flood Emergency",
+      "is_live": true,
+      "fusion_breakdown": {
+        "ffg_raw_score": 79.1,
+        "ridge_score": 59.71,
+        "depth_score": 86.86,
+        "segmentation_score": 6.47,
+        "weights": {
+          "ffg": 0.5,
+          "ridge": 0.25,
+          "depth": 0.15,
+          "segmentation": 0.1
+        }
+      },
+      "scs_cn_ffsi": 95.8,
+      "topmodel_ffsi": 77.8,
+      "green_ampt_ffsi": 44.9,
+      "snyder_suh_ffsi": 43.6,
+      "rational_ffsi": 24.9
+    },
+    {
+      "region_id": "bangladesh_delta",
+      "region_name": "Padma & Meghna Delta, Bangladesh",
+      "ground_truth_ffsi": 84.0,
+      "ecopulse_ffsi": 86.6,
+      "ecopulse_precip_anom": 247.8,
+      "ecopulse_class": "Flash Flood Emergency",
+      "is_live": true,
+      "fusion_breakdown": {
+        "ffg_raw_score": 80.02,
+        "ridge_score": 93.48,
+        "depth_score": 100.0,
+        "segmentation_score": 81.99,
+        "weights": {
+          "ffg": 0.5,
+          "ridge": 0.25,
+          "depth": 0.15,
+          "segmentation": 0.1
+        }
+      },
+      "scs_cn_ffsi": 76.5,
+      "topmodel_ffsi": 100.0,
+      "green_ampt_ffsi": 72.3,
+      "snyder_suh_ffsi": 93.5,
+      "rational_ffsi": 54.7
+    },
+    {
+      "region_id": "libya_derna",
+      "region_name": "Derna Wadi Flash Flood Basin, Libya",
+      "ground_truth_ffsi": 77.8,
+      "ecopulse_ffsi": 70.7,
+      "ecopulse_precip_anom": 107.5,
+      "ecopulse_class": "Flash Flood Emergency",
+      "is_live": true,
+      "fusion_breakdown": {
+        "ffg_raw_score": 77.21,
+        "ridge_score": 67.21,
+        "depth_score": 86.29,
+        "segmentation_score": 23.52,
+        "weights": {
+          "ffg": 0.5,
+          "ridge": 0.25,
+          "depth": 0.15,
+          "segmentation": 0.1
+        }
+      },
+      "scs_cn_ffsi": 96.0,
+      "topmodel_ffsi": 81.9,
+      "green_ampt_ffsi": 45.1,
+      "snyder_suh_ffsi": 51.5,
+      "rational_ffsi": 29.2
+    },
+    {
+      "region_id": "amazon_arc",
+      "region_name": "Amazon Clear-Cut Deforestation Arc (BR-163)",
+      "ground_truth_ffsi": 52.0,
+      "ecopulse_ffsi": 36.5,
+      "ecopulse_precip_anom": 8.2,
+      "ecopulse_class": "Flash Flood Warning",
+      "is_live": true,
+      "fusion_breakdown": {
+        "ffg_raw_score": 41.24,
+        "ridge_score": 32.35,
+        "depth_score": 49.14,
+        "segmentation_score": 4.26,
+        "weights": {
+          "ffg": 0.5,
+          "ridge": 0.25,
+          "depth": 0.15,
+          "segmentation": 0.1
+        }
+      },
+      "scs_cn_ffsi": 19.7,
+      "topmodel_ffsi": 57.0,
+      "green_ampt_ffsi": 15.2,
+      "snyder_suh_ffsi": 0.0,
+      "rational_ffsi": 1.3
+    },
+    {
+      "region_id": "borneo_peat",
+      "region_name": "Borneo Peatland & Drainage Basin, Indonesia",
+      "ground_truth_ffsi": 48.5,
+      "ecopulse_ffsi": 30.9,
+      "ecopulse_precip_anom": 13.6,
+      "ecopulse_class": "Flash Flood Warning",
+      "is_live": true,
+      "fusion_breakdown": {
+        "ffg_raw_score": 35.33,
+        "ridge_score": 26.87,
+        "depth_score": 41.71,
+        "segmentation_score": 2.46,
+        "weights": {
+          "ffg": 0.5,
+          "ridge": 0.25,
+          "depth": 0.15,
+          "segmentation": 0.1
+        }
+      },
+      "scs_cn_ffsi": 17.9,
+      "topmodel_ffsi": 58.4,
+      "green_ampt_ffsi": 12.0,
+      "snyder_suh_ffsi": 0.0,
+      "rational_ffsi": 1.9
+    },
+    {
+      "region_id": "california_sierra",
+      "region_name": "Sierra Nevada Fire Scar Catchment, California",
+      "ground_truth_ffsi": 38.0,
+      "ecopulse_ffsi": 47.5,
+      "ecopulse_precip_anom": 0.2,
+      "ecopulse_class": "Flash Flood Emergency",
+      "is_live": true,
+      "fusion_breakdown": {
+        "ffg_raw_score": 42.86,
+        "ridge_score": 55.5,
+        "depth_score": 49.43,
+        "segmentation_score": 48.28,
+        "weights": {
+          "ffg": 0.5,
+          "ridge": 0.25,
+          "depth": 0.15,
+          "segmentation": 0.1
+        }
+      },
+      "scs_cn_ffsi": 20.4,
+      "topmodel_ffsi": 55.0,
+      "green_ampt_ffsi": 18.8,
+      "snyder_suh_ffsi": 0.0,
+      "rational_ffsi": 0.0
+    },
+    {
+      "region_id": "sahel_basin",
+      "region_name": "Sahel & Lake Chad Semi-Arid Basin, Africa",
+      "ground_truth_ffsi": 24.5,
+      "ecopulse_ffsi": 21.3,
+      "ecopulse_precip_anom": 0.0,
+      "ecopulse_class": "Flash Flood Watch",
+      "is_live": true,
+      "fusion_breakdown": {
+        "ffg_raw_score": 21.5,
+        "ridge_score": 25.29,
+        "depth_score": 24.57,
+        "segmentation_score": 4.98,
+        "weights": {
+          "ffg": 0.5,
+          "ridge": 0.25,
+          "depth": 0.15,
+          "segmentation": 0.1
+        }
+      },
+      "scs_cn_ffsi": 22.5,
+      "topmodel_ffsi": 55.0,
+      "green_ampt_ffsi": 9.8,
+      "snyder_suh_ffsi": 0.0,
+      "rational_ffsi": 0.0
+    },
+    {
+      "region_id": "sahara_arid",
+      "region_name": "Sahara Arid Basin (Crusted Dry Wadi), Algeria",
+      "ground_truth_ffsi": 14.0,
+      "ecopulse_ffsi": 16.9,
+      "ecopulse_precip_anom": 0.0,
+      "ecopulse_class": "Nominal Drainage",
+      "is_live": true,
+      "fusion_breakdown": {
+        "ffg_raw_score": 17.79,
+        "ridge_score": 19.5,
+        "depth_score": 19.14,
+        "segmentation_score": 2.7,
+        "weights": {
+          "ffg": 0.5,
+          "ridge": 0.25,
+          "depth": 0.15,
+          "segmentation": 0.1
+        }
+      },
+      "scs_cn_ffsi": 21.6,
+      "topmodel_ffsi": 53.5,
+      "green_ampt_ffsi": 6.6,
+      "snyder_suh_ffsi": 0.0,
+      "rational_ffsi": 0.0
+    }
+  ]
+}

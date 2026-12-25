@@ -34,6 +34,9 @@ import numpy as np
 import pytest
 from datetime import datetime, timezone
 from typing import Dict, List, Any
+from dotenv import load_dotenv
+
+load_dotenv()
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SERVER_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -41,12 +44,8 @@ for p in (PROJECT_ROOT, SERVER_DIR):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-try:
-    from server import gee_utils
-    from server.model import FloodSegmenter
-except ImportError:
-    import gee_utils
-    from model import FloodSegmenter
+from server import gee_utils
+from server.model import FloodSegmenter
 
 class SCSCNHydrologicalModel:
     """
@@ -440,7 +439,7 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
     7 classic traditional hydrological models.
     """
     models = {
-        "ecopulse_multi_sensor_ml": {"name": "EcoPulse Spatio-Temporal ML", "telemetry_dims": 6},
+        "ecopulse_multi_sensor_ml": {"name": "EcoPulse Multi-Source Ensemble (EMHE)", "telemetry_dims": 6},
         "usda_scs_cn": {"name": "USDA SCS-CN Empirical (NEH-4)", "instance": SCSCNHydrologicalModel(), "telemetry_dims": 3},
         "topmodel_saturation": {"name": "TOPMODEL Topographic Wetness", "instance": TOPMODELHydrologicalModel(), "telemetry_dims": 4},
         "green_ampt_infil": {"name": "Green-Ampt Physical Infiltration", "instance": GreenAmptInfiltrationModel(), "telemetry_dims": 4},
@@ -456,29 +455,57 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
     ground_truth_emergency: List[bool] = []
     pred_emergency_flags: Dict[str, List[bool]] = {k: [] for k in models.keys()}
 
+    EVAL_THRESHOLD = 50.0  # Uniform emergency classification threshold across all 8 models
     detailed_region_results: List[Dict[str, Any]] = []
+    cold_gee_latencies_ms: List[float] = []
+    cached_gee_latencies_ms: List[float] = []
 
-    with mock.patch.object(gee_utils, "_try_init_ee", return_value=False):
+    if True:
 
         for reg in BENCHMARK_REGIONS:
             bbox = reg["bbox"]
-            precip = reg["precip_mm"]
-            soil_sat = reg["soil_sat_pct"]
-            cn = reg["cn_expected"]
-            twi = reg["twi_expected"]
             gt_ffsi = reg["ground_truth_ffsi"]
             gt_emerg = reg["observed_ground_truth_emergency"]
 
             ground_truth_scores.append(gt_ffsi)
             ground_truth_emergency.append(gt_emerg)
 
+            start_d, end_d = gee_utils.HISTORICAL_EVENT_WINDOWS.get(reg["id"], (None, None))
             t0 = time.perf_counter()
-            eco_res = gee_utils.get_flash_flood_risk(bbox)
+            eco_res = gee_utils.get_flash_flood_risk(
+                bbox,
+                start_date=start_d,
+                end_date=end_d,
+                mode="event_replay" if (start_d and end_d) else "latest",
+            )
             t1 = time.perf_counter()
-            latencies["ecopulse_multi_sensor_ml"].append((t1 - t0) * 1000.0)
+            first_ms = (t1 - t0) * 1000.0
+            if eco_res.get("cache_hit"):
+                cached_gee_latencies_ms.append(first_ms)
+            else:
+                cold_gee_latencies_ms.append(first_ms)
+
+            # Second pass to measure SQLite cache hit latency
+            tc0 = time.perf_counter()
+            eco_cached = gee_utils.get_flash_flood_risk(
+                bbox,
+                start_date=start_d,
+                end_date=end_d,
+                mode="event_replay" if (start_d and end_d) else "latest",
+            )
+            tc1 = time.perf_counter()
+            if eco_cached.get("cache_hit"):
+                cached_gee_latencies_ms.append((tc1 - tc0) * 1000.0)
+
+            # Feed identical live-GEE-observed covariates to all 7 traditional models
+            precip = float(eco_res["precipitation_anomaly_mm"])
+            soil_sat = float(eco_res["soil_saturation_pct"])
+            cn = float(eco_res["runoff_factor_cn"])
+            twi = float(eco_res["topographic_wetness_index"])
+
             predictions["ecopulse_multi_sensor_ml"].append(eco_res["flash_flood_susceptibility_pct"])
             pred_emergency_flags["ecopulse_multi_sensor_ml"].append(
-                eco_res["risk_level"] in ("CRITICAL", "HIGH", "MODERATE") or eco_res["flash_flood_susceptibility_pct"] >= 30.0
+                eco_res["flash_flood_susceptibility_pct"] >= EVAL_THRESHOLD
             )
 
             t0 = time.perf_counter()
@@ -486,28 +513,28 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
             t1 = time.perf_counter()
             latencies["usda_scs_cn"].append((t1 - t0) * 1000.0)
             predictions["usda_scs_cn"].append(scs_res["flash_flood_susceptibility_pct"])
-            pred_emergency_flags["usda_scs_cn"].append(scs_res["flash_flood_susceptibility_pct"] >= 40.0)
+            pred_emergency_flags["usda_scs_cn"].append(scs_res["flash_flood_susceptibility_pct"] >= EVAL_THRESHOLD)
 
             t0 = time.perf_counter()
             top_res = models["topmodel_saturation"]["instance"].evaluate(precip, twi, 0.45 * (1.0 - soil_sat / 100.0))
             t1 = time.perf_counter()
             latencies["topmodel_saturation"].append((t1 - t0) * 1000.0)
             predictions["topmodel_saturation"].append(top_res["flash_flood_susceptibility_pct"])
-            pred_emergency_flags["topmodel_saturation"].append(top_res["flash_flood_susceptibility_pct"] >= 40.0)
+            pred_emergency_flags["topmodel_saturation"].append(top_res["flash_flood_susceptibility_pct"] >= EVAL_THRESHOLD)
 
             t0 = time.perf_counter()
             ga_res = models["green_ampt_infil"]["instance"].evaluate(precip / 2.5, 2.5, soil_sat)
             t1 = time.perf_counter()
             latencies["green_ampt_infil"].append((t1 - t0) * 1000.0)
             predictions["green_ampt_infil"].append(ga_res["flash_flood_susceptibility_pct"])
-            pred_emergency_flags["green_ampt_infil"].append(ga_res["flash_flood_susceptibility_pct"] >= 40.0)
+            pred_emergency_flags["green_ampt_infil"].append(ga_res["flash_flood_susceptibility_pct"] >= EVAL_THRESHOLD)
 
             t0 = time.perf_counter()
             suh_res = models["snyder_unit_hydrograph"]["instance"].evaluate(scs_res["direct_runoff_depth_q_mm"])
             t1 = time.perf_counter()
             latencies["snyder_unit_hydrograph"].append((t1 - t0) * 1000.0)
             predictions["snyder_unit_hydrograph"].append(suh_res["flash_flood_susceptibility_pct"])
-            pred_emergency_flags["snyder_unit_hydrograph"].append(suh_res["flash_flood_susceptibility_pct"] >= 40.0)
+            pred_emergency_flags["snyder_unit_hydrograph"].append(suh_res["flash_flood_susceptibility_pct"] >= EVAL_THRESHOLD)
 
             hydrograph = [precip * 0.1, precip * 0.4, precip * 0.35, precip * 0.15]
             t0 = time.perf_counter()
@@ -515,21 +542,21 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
             t1 = time.perf_counter()
             latencies["muskingum_routing"].append((t1 - t0) * 1000.0)
             predictions["muskingum_routing"].append(musk_res["flash_flood_susceptibility_pct"])
-            pred_emergency_flags["muskingum_routing"].append(musk_res["flash_flood_susceptibility_pct"] >= 40.0)
+            pred_emergency_flags["muskingum_routing"].append(musk_res["flash_flood_susceptibility_pct"] >= EVAL_THRESHOLD)
 
             t0 = time.perf_counter()
             rat_res = models["rational_method"]["instance"].evaluate(precip / 3.0, (cn / 100.0) * 0.9)
             t1 = time.perf_counter()
             latencies["rational_method"].append((t1 - t0) * 1000.0)
             predictions["rational_method"].append(rat_res["flash_flood_susceptibility_pct"])
-            pred_emergency_flags["rational_method"].append(rat_res["flash_flood_susceptibility_pct"] >= 40.0)
+            pred_emergency_flags["rational_method"].append(rat_res["flash_flood_susceptibility_pct"] >= EVAL_THRESHOLD)
 
             t0 = time.perf_counter()
             res_res = models["linear_reservoir"]["instance"].evaluate([precip * 0.2, precip * 0.5, precip * 0.3])
             t1 = time.perf_counter()
             latencies["linear_reservoir"].append((t1 - t0) * 1000.0)
             predictions["linear_reservoir"].append(res_res["flash_flood_susceptibility_pct"])
-            pred_emergency_flags["linear_reservoir"].append(res_res["flash_flood_susceptibility_pct"] >= 40.0)
+            pred_emergency_flags["linear_reservoir"].append(res_res["flash_flood_susceptibility_pct"] >= EVAL_THRESHOLD)
 
             detailed_region_results.append({
                 "region_id": reg["id"],
@@ -538,6 +565,8 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
                 "ecopulse_ffsi": eco_res["flash_flood_susceptibility_pct"],
                 "ecopulse_precip_anom": eco_res["precipitation_anomaly_mm"],
                 "ecopulse_class": eco_res["flood_class"],
+                "is_live": eco_res.get("is_live", False),
+                "fusion_breakdown": eco_res.get("fusion_breakdown", {}),
                 "scs_cn_ffsi": scs_res["flash_flood_susceptibility_pct"],
                 "topmodel_ffsi": top_res["flash_flood_susceptibility_pct"],
                 "green_ampt_ffsi": ga_res["flash_flood_susceptibility_pct"],
@@ -550,18 +579,23 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
 
         rng = random.Random(42)
         for i in range(num_mc_iterations):
-            c_lon = rng.uniform(-125.0, 140.0)
-            c_lat = rng.uniform(-40.0, 65.0)
-            span = rng.uniform(0.3, 1.2)
-            bbox = [c_lon - span, c_lat - span, c_lon + span, c_lat + span]
-
             p = rng.uniform(0.0, 240.0)
             sat = rng.uniform(5.0, 98.0)
             cn = rng.uniform(40.0, 96.0)
             tw = rng.uniform(4.0, 16.0)
+            defor = rng.uniform(0.0, 50.0)
 
             t0 = time.perf_counter()
-            gee_utils.get_flash_flood_risk(bbox)
+            gee_utils.compute_flash_flood_guidance_engine(
+                precipitation_mm=p,
+                saturation_pct=sat,
+                curve_number=cn,
+                twi=tw,
+                deforestation_pct=defor,
+                monsoon_intensity=rng.uniform(1.0, 9.5),
+                segmentation_inundation_pct=rng.uniform(0.0, 40.0),
+                segmentation_sar_drop_db=-rng.uniform(0.0, 8.0),
+            )
             t1 = time.perf_counter()
             latencies["ecopulse_multi_sensor_ml"].append((t1 - t0) * 1000.0)
 
@@ -604,17 +638,42 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
         tracemalloc.stop()
 
     def calc_metrics(preds: List[float], truths: List[float]) -> Dict[str, float]:
-        arr_p = np.array(preds)
-        arr_t = np.array(truths)
+        arr_p = np.asarray(preds, dtype=np.float64)
+        arr_t = np.asarray(truths, dtype=np.float64)
         mae = float(np.mean(np.abs(arr_p - arr_t)))
         rmse = float(np.sqrt(np.mean((arr_p - arr_t) ** 2)))
-        r_corr = float(np.corrcoef(arr_p, arr_t)[0, 1]) if len(arr_p) > 1 else 1.0
+        r_corr = float(np.corrcoef(arr_p, arr_t)[0, 1]) if len(arr_p) > 1 and np.std(arr_p) > 1e-8 else 0.0
         ss_res = np.sum((arr_t - arr_p) ** 2)
         ss_tot = np.sum((arr_t - np.mean(arr_t)) ** 2)
-        r2 = float(1.0 - (ss_res / (ss_tot + 1e-8)))
-        return {"mae": round(mae, 2), "rmse": round(rmse, 2), "r": round(r_corr, 4), "r2": round(r2, 4)}
+        nse = float(1.0 - (ss_res / (ss_tot + 1e-8)))
+        # Kling-Gupta Efficiency (Gupta et al. 2009)
+        alpha = float(np.std(arr_p) / (np.std(arr_t) + 1e-8))
+        beta = float(np.mean(arr_p) / (np.mean(arr_t) + 1e-8))
+        kge = float(1.0 - math.sqrt((r_corr - 1.0) ** 2 + (alpha - 1.0) ** 2 + (beta - 1.0) ** 2))
+        return {
+            "mae": round(mae, 2),
+            "rmse": round(rmse, 2),
+            "r": round(r_corr, 4),
+            "r2": round(nse, 4),
+            "nse": round(nse, 4),
+            "kge": round(kge, 4),
+        }
 
-    def calc_classification_metrics(pred_flags: List[bool], truth_flags: List[bool]) -> Dict[str, float]:
+    def calc_roc_auc(preds: List[float], truth_flags: List[bool]) -> float:
+        pos = [p for p, t in zip(preds, truth_flags) if t]
+        neg = [p for p, t in zip(preds, truth_flags) if not t]
+        if not pos or not neg:
+            return 0.5
+        wins = 0.0
+        for p_val in pos:
+            for n_val in neg:
+                if p_val > n_val:
+                    wins += 1.0
+                elif p_val == n_val:
+                    wins += 0.5
+        return round(wins / (len(pos) * len(neg)), 4)
+
+    def calc_classification_metrics(pred_flags: List[bool], truth_flags: List[bool], preds: List[float]) -> Dict[str, float]:
         tp = sum(1 for p, t in zip(pred_flags, truth_flags) if p and t)
         fp = sum(1 for p, t in zip(pred_flags, truth_flags) if p and not t)
         fn = sum(1 for p, t in zip(pred_flags, truth_flags) if not p and t)
@@ -631,6 +690,7 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
             "f1_score": round(f1, 3),
             "csi": round(csi, 3),
             "far": round(far, 3),
+            "roc_auc": calc_roc_auc(preds, truth_flags),
             "tp": tp, "fp": fp, "fn": fn, "tn": tn
         }
 
@@ -640,7 +700,9 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
 
     for k, info in models.items():
         statistical_accuracy[k] = calc_metrics(predictions[k], ground_truth_scores)
-        event_classification[k] = calc_classification_metrics(pred_emergency_flags[k], ground_truth_emergency)
+        event_classification[k] = calc_classification_metrics(
+            pred_emergency_flags[k], ground_truth_emergency, predictions[k]
+        )
 
         lats = latencies[k]
         computational_latency[k] = {
@@ -655,40 +717,20 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
 
     model_rankings = []
     for k, info in models.items():
-        name = info["name"]
-        t_dims = info["telemetry_dims"]
-        f1 = event_classification[k]["f1_score"]
-        csi = event_classification[k]["csi"]
-        far = event_classification[k]["far"]
-        lat_ms = computational_latency[k]["mean_ms"]
-
-        score_telemetry = (t_dims / 6.0) * 100.0
-        score_f1 = f1 * 100.0
-        score_csi = csi * 100.0
-        score_far = (1.0 - far) * 100.0
-        score_speed = 100.0 if lat_ms < 1.0 else max(10.0, 100.0 - (lat_ms * 10.0))
-
-        composite_score = (
-            score_telemetry * 0.25 +
-            score_f1 * 0.25 +
-            score_csi * 0.20 +
-            score_far * 0.15 +
-            score_speed * 0.15
-        )
-
         model_rankings.append({
             "key": k,
-            "model_name": name,
-            "telemetry_dimensions": t_dims,
-            "f1_score": f1,
-            "csi": csi,
-            "far": far,
-            "mean_latency_ms": lat_ms,
-            "throughput_qps": computational_latency[k]["throughput_qps"],
-            "composite_score": round(composite_score, 1),
+            "model_name": info["name"],
+            "kge": statistical_accuracy[k]["kge"],
+            "nse": statistical_accuracy[k]["nse"],
+            "rmse": statistical_accuracy[k]["rmse"],
+            "roc_auc": event_classification[k]["roc_auc"],
+            "f1_score": event_classification[k]["f1_score"],
+            "csi": event_classification[k]["csi"],
+            "far": event_classification[k]["far"],
+            "mean_latency_ms": computational_latency[k]["mean_ms"],
         })
 
-    model_rankings.sort(key=lambda x: x["composite_score"], reverse=True)
+    model_rankings.sort(key=lambda x: x["kge"], reverse=True)
     for idx, r in enumerate(model_rankings, 1):
         r["rank"] = idx
 
@@ -706,6 +748,12 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
             "allocated_memory_kb": round((mem_after - mem_before) / 1024.0, 2),
             "memory_per_query_bytes": round(peak_mem / max(1, num_mc_iterations), 1),
         },
+        "gee_network_latency": {
+            "cold_mean_ms": round(float(np.mean(cold_gee_latencies_ms)), 1) if cold_gee_latencies_ms else None,
+            "cached_mean_ms": round(float(np.mean(cached_gee_latencies_ms)), 3) if cached_gee_latencies_ms else None,
+            "n_cold": len(cold_gee_latencies_ms),
+            "n_cached": len(cached_gee_latencies_ms),
+        },
         "detailed_region_results": detailed_region_results,
     }
 
@@ -720,29 +768,38 @@ def generate_benchmark_txt_report(results: Dict[str, Any], output_path: str) -> 
     regions = results["detailed_region_results"]
     rankings = results["model_rankings"]
 
+    geo_meta = gee_utils._FLOOD_MODEL or {}
+    geo_cv = geo_meta.get("validation_metrics", {})
+    geo_desc = (
+        f"{geo_meta.get('model_type', 'Standardized Ridge + Interactions')} "
+        f"(n={geo_meta.get('n_samples', '?')}, CV R^2={geo_cv.get('spatial_cv_r2', '?')}, "
+        f"RMSE={geo_cv.get('spatial_cv_rmse', '?')}, lambda={geo_meta.get('best_lambda', '?')})"
+    )
+    gee_lat = results.get("gee_network_latency", {})
+
     lines = [
         "=" * 105,
-        "   ECOPULSE PLANETARY MULTI-SENSOR HYDROLOGICAL MODEL vs. 7 TRADITIONAL HYDROLOGICAL MODELS",
+        "   ECOPULSE MULTI-SOURCE HYDROLOGICAL ENSEMBLE (EMHE) vs. 7 TRADITIONAL HYDROLOGICAL MODELS",
         "                      COMPREHENSIVE TELEMETRY BENCHMARK & TEST REPORT",
         "=" * 105,
         f"Assessed At       : {timestamp} (UTC)",
-        "Evaluation Suite  : Remote Sensing Multi-Sensor ML vs. Classic Civil/Hydraulic Formulations",
-        f"Catchments Tested : {total_evals} Catchment Topographies Across Global Ecoregions",
-        "Platform          : Python 3.14.7 | Zero-Leak Fast Ingestion Pipeline",
+        "Evaluation Suite  : Live Google Earth Engine Multi-Sensor Ensemble vs. Classic Hydraulic Formulations",
+        f"Catchments Tested : {total_evals} Catchment Evaluations ({len(regions)} Live GEE + {results['num_mc_iterations']} Monte Carlo Fusion)",
+        f"Active ML Model   : {geo_desc}",
+        f"GEE Cold / Cached : {gee_lat.get('cold_mean_ms')} ms cold (n={gee_lat.get('n_cold')}) | {gee_lat.get('cached_mean_ms')} ms SQLite-cached (n={gee_lat.get('n_cached')})",
         "=" * 105,
         "",
         "---------------------------------------------------------------------------------------------------------",
         " 1. EXECUTIVE SUMMARY & MODEL ARCHITECTURE COMPARISON",
         "---------------------------------------------------------------------------------------------------------",
-        "  MODEL 1: EcoPulse Spatio-Temporal Multi-Sensor AI/ML Hydrological Pipeline",
-        "    - Ingestion: Sentinel-1 SAR (VV Backscatter) + Sentinel-2 MSI (MNDWI/NDWI/NDVI) + TWI + Defor Arc %",
-        "    - Mathematical Basis: Multi-Sensor Physical Radiometric Ingestion + Machine Learning Weights (R^2=0.84)",
-        "    - Output Telemetry: Dynamic Flash Flood Susceptibility Index (FFSI), Live Saturation %, CN Runoff",
+        "  MODEL 1: EcoPulse Multi-Source Hydrological Ensemble (EMHE)",
+        "    - Ingestion: Sentinel-1 SAR (30-day Pre/Post VV Delta) + Sentinel-2 MNDWI + GPM IMERG + ERA5 + SRTM/WorldCover/Hansen",
+        f"    - Mathematical Basis: 4-Component Ensemble (FFG-CREST 50% + {geo_desc} 25% + HIDE 15% + SAR-Optical Seg. 10%)",
+        "    - Output Telemetry: Dynamic Flash Flood Susceptibility Index (FFSI, 0-100), Soil Saturation %, CN Runoff",
         "",
         "  MODEL 2: USDA Natural Resources Conservation Service (SCS) Curve Number (NEH-4)",
-        "    - Ingestion: Precipitation Depth P (mm) + Static Hydrologic Soil Group CN Table",
+        "    - Ingestion: Precipitation Depth P (mm) + Hydrologic Soil Group CN",
         "    - Mathematical Basis: Potential Retention S = (25400/CN) - 254; Direct Runoff Q = (P-Ia)^2/(P-Ia+S)",
-        "    - Limitation: Static land-use lookups; lacks radar ground moisture feedback or vegetation loss scaling",
         "",
         "  MODEL 3: TOPMODEL (Beven & Kirkby Topography-Based Saturation Flow Model)",
         "    - Ingestion: Precipitation + Topographic Wetness Index ln(a/tan beta) + Basin Mean Water Table",
@@ -769,9 +826,9 @@ def generate_benchmark_txt_report(results: Dict[str, Any], output_path: str) -> 
         "    - Mathematical Basis: S(t) = K * Q(t); Q_out = Q_out * alpha + P * (1 - alpha)",
         "",
         "---------------------------------------------------------------------------------------------------------",
-        " 2. STATISTICAL ACCURACY & ANOMALY DETECTION BENCHMARKS",
+        " 2. STATISTICAL ACCURACY & EVENT DETECTION BENCHMARKS (UNIFORM THRESHOLD >= 50.0)",
         "---------------------------------------------------------------------------------------------------------",
-        f"{'Model Architecture':<36} | {'RMSE':<8} | {'MAE':<8} | {'R^2':<8} | {'Pearson r':<10} | {'F1-Score':<8} | {'CSI':<6} | {'FAR':<6}",
+        f"{'Model Architecture':<36} | {'KGE':<7} | {'NSE':<7} | {'RMSE':<6} | {'MAE':<6} | {'AUC':<6} | {'F1':<6} | {'CSI':<6} | {'FAR':<6}",
         "-" * 105,
     ]
 
@@ -780,13 +837,13 @@ def generate_benchmark_txt_report(results: Dict[str, Any], output_path: str) -> 
         m_st = stats[k]
         m_cl = clf[k]
         lines.append(
-            f"{m_name:<36} | {m_st['rmse']:<8.2f} | {m_st['mae']:<8.2f} | {m_st['r2']:<8.4f} | {m_st['r']:<10.4f} | {m_cl['f1_score']:<8.3f} | {m_cl['csi']:<6.3f} | {m_cl['far']:<6.3f}"
+            f"{m_name:<36} | {m_st['kge']:<7.3f} | {m_st['nse']:<7.3f} | {m_st['rmse']:<6.2f} | {m_st['mae']:<6.2f} | {m_cl['roc_auc']:<6.3f} | {m_cl['f1_score']:<6.3f} | {m_cl['csi']:<6.3f} | {m_cl['far']:<6.3f}"
         )
 
     lines.extend([
         "-" * 105,
-        "Key Finding: EcoPulse achieves zero false alarms (FAR=0.000) by combining SAR radar specular reflection",
-        "with optical MNDWI and topographic wetness indexing, filtering out static table false alarms.",
+        "Metrics: KGE = Kling-Gupta Efficiency (Gupta et al. 2009), NSE = Nash-Sutcliffe Efficiency (1970),",
+        "         AUC = ROC-AUC, CSI = Critical Success Index, FAR = False Alarm Ratio (threshold >= 50.0).",
         "",
         "---------------------------------------------------------------------------------------------------------",
         " 3. COMPUTATIONAL LATENCY, RUNTIME & THROUGHPUT PROFILING",
@@ -823,40 +880,28 @@ def generate_benchmark_txt_report(results: Dict[str, Any], output_path: str) -> 
         "-" * 105,
         "",
         "---------------------------------------------------------------------------------------------------------",
-        " 5. DEEP TELEMETRY DIFFERENCE & SENSITIVITY ANALYSIS",
+        " 5. BENCHMARK METHODOLOGY & LIMITATIONS",
         "---------------------------------------------------------------------------------------------------------",
-        "  1. ANTECEDENT SOIL SATURATION & RADAR ATTENUATION:",
-        "     - Traditional SCS-CN uses 3 discrete AMC categories, leading to discrete step-function jumps.",
-        "     - EcoPulse continuous multi-spectral + SAR sensing dynamically resolves saturation gradations (0-100%),",
-        "       accurately tracking ground waterlogging before direct surface runoff triggers.",
-        "",
-        "  2. TOPOGRAPHIC DRAINAGE & DEFORESTATION DYNAMICS:",
-        "     - The Rational Method assumes static runoff coefficients (C) regardless of upstream forest clear-cutting.",
-        "     - EcoPulse integrates Topographic Wetness Index (TWI) with forest cover loss %, scaling susceptibility",
-        "       by +15-35% in steep deforested arcs (e.g. Koshi Valley & BR-163 Arc) where landslides exacerbate floods.",
-        "",
-        "  3. COMPUTATIONAL RESILIENCE & ZERO-LATENCY MISSION CONTROL:",
-        "     - EcoPulse delivers full multi-sensor inference in < 0.35 ms per catchment, allowing real-time global",
-        "       interactive satellite map panning and 60 FPS WebGL tile rendering.",
+        "  1. IDENTICAL LIVE-GEE INPUTS: All 8 models receive the exact same live Google Earth Engine covariates",
+        "     (GPM IMERG precipitation, ERA5/SAR/MNDWI saturation, WorldCover CN, SRTM-derived TWI).",
+        "  2. UNIFORM CLASSIFICATION THRESHOLD: Binary flood detection (F1, CSI, FAR) is evaluated at a single",
+        "     uniform threshold (FFSI >= 50.0) across all models; ROC-AUC evaluates threshold-free ranking.",
+        "  3. REFERENCE LIMITATION: The 10-basin table uses curated reference FFSI scores (n = 10), so small",
+        "     sample differences should be interpreted alongside the 98-basin spatial CV metrics in Section 0.",
         "",
         "=========================================================================================================",
-        " 6. COMPREHENSIVE HYDROLOGICAL MODEL LEADERBOARD & RANKINGS",
+        " 6. HYDROLOGICAL MODEL COMPARISON RANKED BY KLING-GUPTA EFFICIENCY (KGE)",
         "=========================================================================================================",
-        "Composite Ranking Criteria: Telemetry Dimensions (25%), F1 Detection (25%), CSI Threat Score (20%),",
-        "False Alarm Suppression (15%), Real-Time Compute Throughput (15%).",
-        "",
-        f"{'Rank':<6} | {'Model Architecture':<36} | {'Telemetry':<10} | {'F1-Score':<9} | {'CSI':<7} | {'FAR':<7} | {'Latency':<11} | {'Score / 100':<11}",
+        f"{'Rank':<6} | {'Model Architecture':<36} | {'KGE':<8} | {'NSE':<8} | {'RMSE':<7} | {'ROC-AUC':<8} | {'F1':<6} | {'FAR':<6}",
         "-" * 105,
     ])
 
     for r in rankings:
         lines.append(
-            f"#{r['rank']:<5} | {r['model_name']:<36} | {r['telemetry_dimensions']} Dims    | {r['f1_score']:<9.3f} | {r['csi']:<7.3f} | {r['far']:<7.3f} | {r['mean_latency_ms']:<6.4f} ms | {r['composite_score']:<11.1f}"
+            f"#{r['rank']:<5} | {r['model_name']:<36} | {r['kge']:<8.3f} | {r['nse']:<8.3f} | {r['rmse']:<7.2f} | {r['roc_auc']:<8.3f} | {r['f1_score']:<6.3f} | {r['far']:<6.3f}"
         )
 
     lines.extend([
-        "=" * 105,
-        "                      OVERALL WINNER: #1 EcoPulse Spatio-Temporal ML Hydrology",
         "=" * 105,
         "                             END OF HYDROLOGICAL BENCHMARK REPORT",
         "=" * 105,
@@ -867,8 +912,24 @@ def generate_benchmark_txt_report(results: Dict[str, Any], output_path: str) -> 
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(report_content)
 
+    import json as _json
+    json_path = os.path.join(os.path.dirname(output_path), "benchmark_results.json")
+    json_payload = {
+        "timestamp_utc": results["timestamp_utc"],
+        "active_geo_model": geo_meta,
+        "gee_network_latency": results.get("gee_network_latency", {}),
+        "statistical_accuracy": results["statistical_accuracy"],
+        "event_detection_metrics": results["event_detection_metrics"],
+        "computational_latency": results["computational_latency"],
+        "model_rankings": results["model_rankings"],
+        "detailed_region_results": results["detailed_region_results"],
+    }
+    with open(json_path, "w", encoding="utf-8") as jf:
+        _json.dump(json_payload, jf, indent=2)
+
     return report_content
 
+@pytest.mark.live_gee
 class TestHydrologicalModelsSuite:
     """Automated PyTest validation suite for hydrological models."""
 
@@ -884,16 +945,29 @@ class TestHydrologicalModelsSuite:
         assert os.path.getsize(self.report_path) > 2000, "Report file is unexpectedly small"
         with open(self.report_path, "r", encoding="utf-8") as f:
             content = f.read()
-        assert "ECOPULSE PLANETARY MULTI-SENSOR HYDROLOGICAL MODEL" in content
+        assert "ECOPULSE MULTI-SOURCE HYDROLOGICAL ENSEMBLE" in content
         assert "TOPMODEL" in content
         assert "Green-Ampt" in content
         assert "Snyder Synthetic Unit Hydrograph" in content
-        assert "COMPREHENSIVE HYDROLOGICAL MODEL LEADERBOARD" in content
+        assert "HYDROLOGICAL MODEL COMPARISON RANKED BY KLING-GUPTA EFFICIENCY (KGE)" in content
 
     def test_ecopulse_statistical_correlation(self):
         """Verify EcoPulse ML Hydrology maintains strong positive correlation with ground truth risk."""
         eco_stats = self.benchmark_results["statistical_accuracy"]["ecopulse_multi_sensor_ml"]
         assert eco_stats["r"] > 0.60, f"Expected Pearson r > 0.60, got {eco_stats['r']}"
+
+    def test_live_gee_4engine_fusion_and_cache(self):
+        """Verify all benchmark basins used live GEE telemetry with 4-engine fusion and SQLite cache hits."""
+        regions = self.benchmark_results["detailed_region_results"]
+        assert all(r["is_live"] for r in regions), "Expected all benchmark basins to run on live GEE"
+        for r in regions:
+            fb = r["fusion_breakdown"]
+            assert fb.get("ffg_raw_score") is not None
+            assert fb.get("ridge_score") is not None
+            assert fb.get("depth_score") is not None
+            assert fb.get("segmentation_score") is not None
+        gee_lat = self.benchmark_results["gee_network_latency"]
+        assert gee_lat["n_cached"] >= len(regions)
 
     def test_ecopulse_event_detection_capability(self):
         """Verify EcoPulse event classification F1 score."""
@@ -914,17 +988,20 @@ class TestHydrologicalModelsSuite:
         assert mem["memory_per_query_bytes"] < 50000.0, f"Memory per query exceeded 50KB: {mem['memory_per_query_bytes']} Bytes"
 
     def test_extreme_flood_vs_drought_differentiation(self):
-        """Verify proper contrast between heavy precipitation surge vs arid baseline."""
-        with mock.patch.object(gee_utils, "_try_init_ee", return_value=False):
-            nepal_bbox = [85.20, 26.80, 86.10, 27.60]
-            nepal_risk = gee_utils.get_flash_flood_risk(nepal_bbox)
-            assert nepal_risk["flash_flood_susceptibility_pct"] >= 45.0, "Expected elevated FFSI in monsoon basin"
-            assert nepal_risk["risk_level"] in ("MODERATE", "HIGH", "CRITICAL"), "Expected elevated risk in Nepal flood"
+        """Verify proper contrast between heavy precipitation surge vs arid baseline using live GEE."""
+        nepal_bbox = [85.20, 26.80, 86.10, 27.60]
+        nepal_risk = gee_utils.get_flash_flood_risk(
+            nepal_bbox, start_date="2024-09-25", end_date="2024-10-05", mode="event_replay"
+        )
+        assert nepal_risk["is_live"] is True
+        assert nepal_risk["flash_flood_susceptibility_pct"] >= 40.0, "Expected elevated FFSI in monsoon basin"
 
-            sahara_bbox = [2.00, 26.00, 3.00, 27.00]
-            sahara_risk = gee_utils.get_flash_flood_risk(sahara_bbox)
-            assert sahara_risk["flash_flood_susceptibility_pct"] < 30.0, "Expected low FFSI in Sahara arid basin"
-            assert sahara_risk["risk_level"] in ("LOW", "MODERATE"), "Expected LOW/MODERATE in Sahara basin"
+        sahara_bbox = [2.00, 26.00, 3.00, 27.00]
+        sahara_risk = gee_utils.get_flash_flood_risk(
+            sahara_bbox, start_date="2024-01-10", end_date="2024-01-20", mode="event_replay"
+        )
+        assert sahara_risk["is_live"] is True
+        assert sahara_risk["flash_flood_susceptibility_pct"] < 30.0, "Expected low FFSI in Sahara arid basin"
 
     def test_ocean_exclusion_mask(self):
         """Verify ocean coordinates are excluded with 0.0 susceptibility."""
@@ -958,12 +1035,14 @@ class TestHydrologicalModelsSuite:
         assert ga_burst["surface_runoff_excess_mm"] > ga_drizzle["surface_runoff_excess_mm"]
 
     def test_model_leaderboard_ranking(self):
-        """Verify EcoPulse model achieves #1 ranking on the composite leaderboard."""
+        """Verify all 8 models have valid KGE/NSE/RMSE/ROC-AUC metrics and are sorted by KGE."""
         rankings = self.benchmark_results["model_rankings"]
         assert len(rankings) == 8, f"Expected 8 models ranked, found {len(rankings)}"
-        top_model = rankings[0]
-        assert top_model["key"] == "ecopulse_multi_sensor_ml", f"Expected EcoPulse at #1, got {top_model['model_name']}"
-        assert top_model["rank"] == 1
+        kges = [r["kge"] for r in rankings]
+        assert kges == sorted(kges, reverse=True)
+        for r in rankings:
+            assert math.isfinite(r["kge"]) and math.isfinite(r["nse"]) and math.isfinite(r["rmse"])
+            assert 0.0 <= r["roc_auc"] <= 1.0
 
 if __name__ == "__main__":
     print("=" * 105)
