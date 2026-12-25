@@ -7,8 +7,7 @@ secrets/
 !package.json
 !tsconfig.json
 !server/weights/*.json
-!backend/weights/*.json
-!**/weights/*.json
+!server/tests/benchmark_results.json
 !weights_manifest.json
 
 # Datasets & Large GeoTIFFs
@@ -47,6 +46,12 @@ wheels/
 .installed.cfg
 *.egg
 
+# SQLite & Local Caches
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+
 # Testing & Cache
 .pytest_cache/
 .coverage
@@ -76,3 +81,7 @@ Thumbs.db
 figures/
 live_eval_*.json
 *.tex
+paper/
+
+# Large neural network weights (>100 MB GitHub limit)
+*.weights.h5
