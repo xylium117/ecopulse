@@ -226,11 +226,35 @@
       <div class="panel" id="panel-flood-section">
         <div class="panel-header">
           <span class="panel-title">Flash Flood Risk &amp; Saturation (FFSI)</span>
-          <span id="flood-risk-score" class="panel-badge"
-            style="color: #FDBA74; background: rgba(249, 115, 22, 0.15); border-color: rgba(249, 115, 22, 0.40);">FFSI
-            84.2%</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span id="flood-provenance-pill" class="panel-badge"
+              style="color:#34D399;background:rgba(16,185,129,0.14);border-color:rgba(16,185,129,0.35);">LIVE</span>
+            <span id="flood-risk-score" class="panel-badge"
+              style="color: #FDBA74; background: rgba(249, 115, 22, 0.15); border-color: rgba(249, 115, 22, 0.40);">FFSI
+              84.2%</span>
+          </div>
         </div>
         <div class="drought-box">
+          <div class="flood-mode-bar" id="flood-mode-bar">
+            <button type="button" class="flood-mode-btn active" data-flood-mode="latest">Latest</button>
+            <button type="button" class="flood-mode-btn" data-flood-mode="event_replay">Event Replay</button>
+            <button type="button" class="flood-mode-btn" data-flood-mode="forecast">Forecast</button>
+          </div>
+          <div id="flood-replay-controls" class="flood-subcontrols" style="display:none;">
+            <input type="date" id="flood-start-date" value="2024-09-26" aria-label="Replay start date">
+            <input type="date" id="flood-end-date" value="2024-09-29" aria-label="Replay end date">
+            <button type="button" id="btn-apply-replay" class="flood-apply-btn">Apply</button>
+          </div>
+          <div id="flood-forecast-controls" class="flood-subcontrols" style="display:none;">
+            <span class="flood-sub-label">Lead:</span>
+            <button type="button" class="flood-lead-btn" data-lead-hours="6">6h</button>
+            <button type="button" class="flood-lead-btn active" data-lead-hours="24">24h</button>
+            <button type="button" class="flood-lead-btn" data-lead-hours="72">72h</button>
+          </div>
+          <div id="flood-error-banner" class="flood-error-banner" style="display:none;">
+            <span id="flood-error-text">Google Earth Engine unavailable (503).</span>
+            <button type="button" id="btn-retry-flood" class="flood-retry-btn">Retry</button>
+          </div>
           <div class="drought-bar-bg">
             <div id="flood-saturation-bar" class="drought-bar-fill"
               style="width: 84%; background: linear-gradient(90deg, #F97316 0%, #EF4444 100%);"></div>
@@ -260,6 +284,30 @@
             <div class="flood-stat-cell">
               <span class="flood-stat-label">Topographic TWI</span>
               <span class="flood-stat-val" id="flood-stat-twi" style="color: #67E8F9;">14.8 TWI</span>
+            </div>
+          </div>
+
+          <div class="fusion-breakdown" id="flood-fusion-breakdown">
+            <div class="fusion-title">Ensemble Component Contributions (EMHE)</div>
+            <div class="fusion-row">
+              <span class="fusion-label">FFG-CREST (50%)</span>
+              <div class="fusion-bar-bg"><div class="fusion-bar-fill" id="fusion-bar-ffg" style="width:0%;background:#38BDF8;"></div></div>
+              <span class="fusion-val" id="fusion-val-ffg">--</span>
+            </div>
+            <div class="fusion-row">
+              <span class="fusion-label">Geo-Ridge-Int (25%)</span>
+              <div class="fusion-bar-bg"><div class="fusion-bar-fill" id="fusion-bar-ridge" style="width:0%;background:#A78BFA;"></div></div>
+              <span class="fusion-val" id="fusion-val-ridge">--</span>
+            </div>
+            <div class="fusion-row">
+              <span class="fusion-label">Depth Estimator (15%)</span>
+              <div class="fusion-bar-bg"><div class="fusion-bar-fill" id="fusion-bar-depth" style="width:0%;background:#34D399;"></div></div>
+              <span class="fusion-val" id="fusion-val-depth">--</span>
+            </div>
+            <div class="fusion-row">
+              <span class="fusion-label">SAR–Optical Seg. (10%)</span>
+              <div class="fusion-bar-bg"><div class="fusion-bar-fill" id="fusion-bar-seg" style="width:0%;background:#F97316;"></div></div>
+              <span class="fusion-val" id="fusion-val-seg">--</span>
             </div>
           </div>
 
@@ -735,12 +783,10 @@
                 <span style="font-size: 10px; color: var(--ink-muted);">Cloudburst Runoff Risk</span>
               </div>
               <div style="font-size: 13px; color: #fff; margin: 4px 0;">
-                $$\text{FFSI} = \alpha \cdot \text{Saturation} + \beta \cdot \Delta P_{72\text{h}} + \gamma \cdot
-                \text{CN} \qquad (\text{Flash Flood Risk Indicator})$$
+                $$\text{FFSI} = 0.50\,S_{\text{FFG-CREST}} + 0.25\,S_{\text{Geo-Ridge-Int}} + 0.15\,S_{\text{HIDE}} + 0.10\,S_{\text{Seg}}$$
               </div>
               <div style="font-size: 10.5px; color: var(--ink-muted);">
-                Integrates antecedent soil saturation, 72-hour precipitation anomaly, and runoff curve number to paint
-                flash flood risk.
+                Combines physically based FFG-CREST runoff, spatially cross-validated polynomial Ridge regression (trained on Global Flood Database + live GEE covariates), hydrodynamic depth estimation (HIDE), and bi-temporal SAR/MNDWI segmentation (ConvLSTM2D U-Net trained on Sen1Floods11).
               </div>
             </div>
 

@@ -29,6 +29,10 @@
     vciThreshold: 35,
     currentFfsi: 84.2,
     floodThreshold: 60,
+    floodMode: "latest",
+    replayStart: "2024-09-26",
+    replayEnd: "2024-09-29",
+    forecastLeadHours: 24,
     isZoomLocked: false,
     modalChartPoints: [],
     modalHoverIndex: null,
@@ -88,6 +92,24 @@
     floodSlider: document.getElementById("flood-slider"),
     floodSliderVal: document.getElementById("flood-slider-val"),
     floodActionText: document.getElementById("flood-action-text"),
+    floodProvenancePill: document.getElementById("flood-provenance-pill"),
+    floodModeBar: document.getElementById("flood-mode-bar"),
+    floodReplayControls: document.getElementById("flood-replay-controls"),
+    floodStartDate: document.getElementById("flood-start-date"),
+    floodEndDate: document.getElementById("flood-end-date"),
+    btnApplyReplay: document.getElementById("btn-apply-replay"),
+    floodForecastControls: document.getElementById("flood-forecast-controls"),
+    floodErrorBanner: document.getElementById("flood-error-banner"),
+    floodErrorText: document.getElementById("flood-error-text"),
+    btnRetryFlood: document.getElementById("btn-retry-flood"),
+    fusionBarFfg: document.getElementById("fusion-bar-ffg"),
+    fusionValFfg: document.getElementById("fusion-val-ffg"),
+    fusionBarRidge: document.getElementById("fusion-bar-ridge"),
+    fusionValRidge: document.getElementById("fusion-val-ridge"),
+    fusionBarDepth: document.getElementById("fusion-bar-depth"),
+    fusionValDepth: document.getElementById("fusion-val-depth"),
+    fusionBarSeg: document.getElementById("fusion-bar-seg"),
+    fusionValSeg: document.getElementById("fusion-val-seg"),
 
     alertList: document.getElementById("alert-feed-list"),
 
@@ -1047,38 +1069,6 @@
     }
   }
 
-  function generateFallbackSeries() {
-    const series = [];
-    const baseDate = new Date("2025-01-01");
-    for (let i = 0; i < 28; i++) {
-      const d = new Date(baseDate);
-      d.setDate(d.getDate() + i * 13);
-      const ndvi = +(0.68 + 0.15 * Math.sin(i / 4) + (Math.random() * 0.04 - 0.02)).toFixed(4);
-      const ndwi = +(ndvi * 0.72 - 0.05).toFixed(4);
-      const carbon = +((1 - ndvi) * 4.8).toFixed(2);
-
-      const isSurge = i >= 18 && i <= 21;
-      const rainfall_mm = +(isSurge ? (160 + Math.random() * 80) : (25 + Math.random() * 30)).toFixed(1);
-      const soil_saturation = +(isSurge ? (82 + Math.random() * 12) : (40 + Math.random() * 20)).toFixed(1);
-      const mndwi = +(isSurge ? (0.28 + Math.random() * 0.15) : (-0.12 + Math.random() * 0.08)).toFixed(4);
-      const flood_risk_ffsi = +(isSurge ? (84 + Math.random() * 10) : (30 + Math.random() * 18)).toFixed(1);
-
-      series.push({
-        date: d.toISOString().split("T")[0],
-        ndvi: i === 18 ? 0.32 : ndvi,
-        ndwi: i === 18 ? -0.15 : ndwi,
-        carbon_flux: i === 18 ? 8.4 : carbon,
-        rainfall_mm: rainfall_mm,
-        soil_saturation: soil_saturation,
-        mndwi: mndwi,
-        flood_risk_ffsi: flood_risk_ffsi,
-        anomaly: isSurge || i === 18,
-        z_score: isSurge ? 3.4 : (i === 18 ? 2.9 : 0.4),
-      });
-    }
-    return series;
-  }
-
   function drawChart(metricKey) {
     const canvas = elements.chartCanvas;
     if (!canvas) return;
@@ -1600,6 +1590,39 @@
     }
   }
 
+  function renderFusionBreakdown(fb) {
+    const pairs = [
+      [elements.fusionBarFfg, elements.fusionValFfg, fb && fb.ffg_raw_score],
+      [elements.fusionBarRidge, elements.fusionValRidge, fb && fb.ridge_score],
+      [elements.fusionBarDepth, elements.fusionValDepth, fb && fb.depth_score],
+      [elements.fusionBarSeg, elements.fusionValSeg, fb && fb.segmentation_score],
+    ];
+    pairs.forEach(([barEl, valEl, raw]) => {
+      const hasVal = raw !== null && raw !== undefined && !Number.isNaN(Number(raw));
+      const num = hasVal ? Math.max(0, Math.min(100, Number(raw))) : 0;
+      if (barEl) barEl.style.width = `${num.toFixed(0)}%`;
+      if (valEl) valEl.textContent = hasVal ? `${num.toFixed(1)}%` : "--";
+    });
+  }
+
+  function setFloodProvenance(text, tone) {
+    if (!elements.floodProvenancePill) return;
+    elements.floodProvenancePill.textContent = text;
+    if (tone === "error") {
+      elements.floodProvenancePill.style.color = "#F87171";
+      elements.floodProvenancePill.style.background = "rgba(239, 68, 68, 0.16)";
+      elements.floodProvenancePill.style.borderColor = "rgba(239, 68, 68, 0.40)";
+    } else if (tone === "cached") {
+      elements.floodProvenancePill.style.color = "#FBBF24";
+      elements.floodProvenancePill.style.background = "rgba(245, 158, 11, 0.16)";
+      elements.floodProvenancePill.style.borderColor = "rgba(245, 158, 11, 0.40)";
+    } else {
+      elements.floodProvenancePill.style.color = "#34D399";
+      elements.floodProvenancePill.style.background = "rgba(16, 185, 129, 0.14)";
+      elements.floodProvenancePill.style.borderColor = "rgba(16, 185, 129, 0.35)";
+    }
+  }
+
   async function loadFlashFloodRisk(centerLon, centerLat) {
     const bounds = getCurrentViewportBounds();
     const params = new URLSearchParams({
@@ -1609,16 +1632,54 @@
       lat_max: bounds.lat_max.toFixed(4),
     });
 
+    let endpoint = `${state.apiBase}/api/flood/risk`;
+    if (state.floodMode === "forecast") {
+      endpoint = `${state.apiBase}/api/flood/forecast`;
+      params.set("lead_hours", String(state.forecastLeadHours || 24));
+    } else if (state.floodMode === "event_replay") {
+      params.set("mode", "event_replay");
+      params.set("start_date", state.replayStart || "2024-09-26");
+      params.set("end_date", state.replayEnd || "2024-09-29");
+    } else {
+      params.set("mode", "latest");
+    }
+
     try {
-      const res = await fetch(`${state.apiBase}/api/flood/risk?${params.toString()}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const res = await fetch(`${endpoint}?${params.toString()}`);
+      if (!res.ok) {
+        let detail = `Backend returned HTTP ${res.status}`;
+        try {
+          const errJson = await res.json();
+          if (errJson && errJson.detail) detail = errJson.detail;
+        } catch (_) { /* ignore */ }
+        if (res.status === 503 && elements.floodErrorBanner && elements.floodErrorText) {
+          elements.floodErrorText.textContent = detail;
+          elements.floodErrorBanner.style.display = "flex";
+          setFloodProvenance("OFFLINE / 503", "error");
+        }
+        throw new Error(detail);
+      }
+
+      if (elements.floodErrorBanner) elements.floodErrorBanner.style.display = "none";
+      const rawPayload = await res.json();
+      const data = (state.floodMode === "forecast" && rawPayload.assessment) ? rawPayload.assessment : rawPayload;
 
       state.currentFfsi = Number(data.flash_flood_susceptibility_pct) || 0;
       try {
         localStorage.setItem(`ecopulse_last_ffsi_${state.currentRegion ? state.currentRegion.id : "default"}`, JSON.stringify(data));
       } catch (eCache) { /* ignore */ }
       updateFloodRiskDisplay();
+      renderFusionBreakdown(data.fusion_breakdown);
+
+      if (state.floodMode === "forecast") {
+        setFloodProvenance(`FORECAST ${state.forecastLeadHours}H`, "live");
+      } else if (data.cache_hit) {
+        setFloodProvenance("CACHED GEE", "cached");
+      } else if (data.is_live) {
+        setFloodProvenance("LIVE GEE", "live");
+      } else {
+        setFloodProvenance("OCEAN / MASK", "cached");
+      }
 
       if (elements.metricCarbon && state.activeHazard === "flood") {
         elements.metricCarbon.textContent = `FFSI ${state.currentFfsi.toFixed(1)}%`;
@@ -1627,23 +1688,26 @@
 
       if (elements.floodStatSaturation) elements.floodStatSaturation.textContent = `${data.soil_saturation_pct}%`;
       if (elements.floodStatPrecip) elements.floodStatPrecip.textContent = `+${data.precipitation_anomaly_mm} mm`;
-      if (elements.floodStatDeforestation) elements.floodStatDeforestation.textContent = `${data.deforestation_pct || data.deforestation_loss_pct || '34.5'}%`;
-      if (elements.floodStatCn) elements.floodStatCn.textContent = `${data.runoff_factor_cn} (High)`;
+      if (elements.floodStatDeforestation) elements.floodStatDeforestation.textContent = `${data.deforestation_pct || data.deforestation_loss_pct || '0.0'}%`;
+      if (elements.floodStatCn) elements.floodStatCn.textContent = `${data.runoff_factor_cn}`;
       if (elements.floodStatTwi) elements.floodStatTwi.textContent = `${data.topographic_wetness_index} TWI`;
       if (elements.floodActionText && data.recommended_action) {
         elements.floodActionText.textContent = data.recommended_action;
       }
     } catch (e) {
+      setFloodProvenance("UNAVAILABLE", "error");
       try {
         const cachedRaw = localStorage.getItem(`ecopulse_last_ffsi_${state.currentRegion ? state.currentRegion.id : "default"}`);
         if (cachedRaw) {
           const cached = JSON.parse(cachedRaw);
           state.currentFfsi = Number(cached.flash_flood_susceptibility_pct) || 0;
+          renderFusionBreakdown(cached.fusion_breakdown);
           if (elements.floodActionText) {
             elements.floodActionText.textContent = `[Cached] ${cached.recommended_action || "Backend unreachable; displaying last verified reading."}`;
           }
         } else {
           state.currentFfsi = 0;
+          renderFusionBreakdown(null);
           if (elements.floodActionText) {
             elements.floodActionText.textContent = "Backend unreachable — waiting for live telemetry response.";
           }
@@ -2256,6 +2320,55 @@
 
     if (elements.btnExport) {
       elements.btnExport.addEventListener("click", exportReport);
+    }
+
+    if (elements.floodModeBar) {
+      elements.floodModeBar.querySelectorAll(".flood-mode-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const mode = btn.dataset.floodMode || "latest";
+          state.floodMode = mode;
+          elements.floodModeBar.querySelectorAll(".flood-mode-btn").forEach((b) => {
+            b.classList.toggle("active", b === btn);
+          });
+          if (elements.floodReplayControls) {
+            elements.floodReplayControls.style.display = mode === "event_replay" ? "flex" : "none";
+          }
+          if (elements.floodForecastControls) {
+            elements.floodForecastControls.style.display = mode === "forecast" ? "flex" : "none";
+          }
+          const c = state.currentRegion ? state.currentRegion.center : [85.65, 27.22];
+          loadFlashFloodRisk(c[0], c[1]);
+        });
+      });
+    }
+
+    if (elements.btnApplyReplay) {
+      elements.btnApplyReplay.addEventListener("click", () => {
+        if (elements.floodStartDate) state.replayStart = elements.floodStartDate.value;
+        if (elements.floodEndDate) state.replayEnd = elements.floodEndDate.value;
+        const c = state.currentRegion ? state.currentRegion.center : [85.65, 27.22];
+        loadFlashFloodRisk(c[0], c[1]);
+      });
+    }
+
+    if (elements.floodForecastControls) {
+      elements.floodForecastControls.querySelectorAll(".flood-lead-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.forecastLeadHours = Number(btn.dataset.leadHours) || 24;
+          elements.floodForecastControls.querySelectorAll(".flood-lead-btn").forEach((b) => {
+            b.classList.toggle("active", b === btn);
+          });
+          const c = state.currentRegion ? state.currentRegion.center : [85.65, 27.22];
+          loadFlashFloodRisk(c[0], c[1]);
+        });
+      });
+    }
+
+    if (elements.btnRetryFlood) {
+      elements.btnRetryFlood.addEventListener("click", () => {
+        const c = state.currentRegion ? state.currentRegion.center : [85.65, 27.22];
+        loadFlashFloodRisk(c[0], c[1]);
+      });
     }
 
     window.addEventListener("resize", () => {

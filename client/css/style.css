@@ -1871,3 +1871,98 @@ html, body {
   line-height: 1.55;
   font-family: 'IBM Plex Sans', sans-serif;
 }
+
+/* Flood mode switcher, fusion breakdown bars & 503 banner */
+.flood-mode-bar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.flood-mode-btn, .flood-lead-btn, .flood-apply-btn, .flood-retry-btn {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 23, 42, 0.65);
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.flood-mode-btn { flex: 1; text-align: center; }
+.flood-mode-btn.active, .flood-lead-btn.active {
+  background: rgba(249, 115, 22, 0.20);
+  border-color: rgba(249, 115, 22, 0.55);
+  color: #FDBA74;
+  font-weight: 600;
+}
+.flood-subcontrols {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.flood-subcontrols input[type="date"] {
+  flex: 1;
+  min-width: 0;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  padding: 3px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.8);
+  color: #E2E8F0;
+}
+.flood-sub-label {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+.flood-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.14);
+  color: #FCA5A5;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+}
+.fusion-breakdown {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.fusion-title {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.fusion-row {
+  display: grid;
+  grid-template-columns: 118px 1fr 38px;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 9.5px;
+}
+.fusion-label { color: var(--ink-muted); }
+.fusion-val { text-align: right; color: #E2E8F0; }
+.fusion-bar-bg {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.fusion-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
