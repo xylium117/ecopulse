@@ -572,6 +572,25 @@ class WildfireSegmenter :
         img .save (buf ,format ="PNG")
         return base64 .b64encode (buf .getvalue ()).decode ("ascii")
 
+def _detect_unet_arch_from_weights(weights_path: str) -> str:
+    """Detect whether a Keras .weights.h5 file belongs to 'compact' (128x128) or 'full' (256x256)."""
+    if not weights_path or not os.path.exists(weights_path):
+        return "full"
+    try:
+        import h5py
+        with h5py.File(weights_path, "r") as f:
+            if "layers" in f and "conv_lstm2d" in f["layers"]:
+                cl_grp = f["layers"]["conv_lstm2d"]
+                if "cell" in cl_grp and "vars" in cl_grp["cell"] and "0" in cl_grp["cell"]["vars"]:
+                    shape = cl_grp["cell"]["vars"]["0"].shape
+                    if len(shape) == 4 and shape[2] <= 128:
+                        return "compact"
+                    return "full"
+    except Exception:
+        pass
+    return "compact" if os.path.getsize(weights_path) < 40 * 1024 * 1024 else "full"
+
+
 class FloodSegmenter :
     """
     Spatio-temporal neural & multi-spectral SAR radar flood inundation and flash flood damage segmenter.
@@ -602,14 +621,15 @@ class FloodSegmenter :
         try :
             import json
             import tensorflow as tf
-            arch_pref ="full"
-            manifest_path =os .path .join (os .path .dirname (self .weights_path ),"weights_manifest.json")
-            if os .path .exists (manifest_path ):
-                try :
-                    with open (manifest_path ,"r",encoding ="utf-8")as mf :
-                        arch_pref =(json .load (mf ).get ("validation_metrics")or {}).get ("arch","full")
-                except Exception :
-                    arch_pref ="full"
+            arch_pref =_detect_unet_arch_from_weights (self .weights_path )
+            if not os .path .exists (self .weights_path ):
+                manifest_path =os .path .join (os .path .dirname (self .weights_path ),"weights_manifest.json")
+                if os .path .exists (manifest_path ):
+                    try :
+                        with open (manifest_path ,"r",encoding ="utf-8")as mf :
+                            arch_pref =(json .load (mf ).get ("validation_metrics")or {}).get ("arch","full")
+                    except Exception :
+                        arch_pref ="full"
 
             if arch_pref =="compact":
                 self ._model =build_lightweight_spatiotemporal_unet (input_size =128 ,bands =INPUT_BANDS ,time_steps =TIME_STEPS )
@@ -622,7 +642,7 @@ class FloodSegmenter :
                 try :
                     self ._model .load_weights (self .weights_path )
                 except ValueError :
-                    # Fallback if weights were trained with the alternate architecture
+                    # Retry with the alternate U-Net architecture if checkpoint tensor shapes differ
                     if self ._keras_input_size ==INPUT_SIZE :
                         self ._model =build_lightweight_spatiotemporal_unet (input_size =128 ,bands =INPUT_BANDS ,time_steps =TIME_STEPS )
                         self ._keras_input_size =128
@@ -1019,7 +1039,7 @@ class FloodSegmenter :
         mask_b64 =WildfireSegmenter ._mask_to_b64 (binary_mask )
         overlay_b64 =self ._create_flood_overlay_b64 (post_img ,binary_mask ,raw_prob )
 
-        # Compute real probability-based confidence instead of a hardcoded constant.
+        # Derive confidence score from the mean posterior probability margin.
         mean_margin = float(np.mean(np.abs(raw_prob - 0.5) * 2.0))
         computed_conf_pct = round(max(50.0, min(99.5, 50.0 + mean_margin * 49.5)), 1)
         conf_label = (

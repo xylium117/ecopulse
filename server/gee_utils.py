@@ -465,7 +465,7 @@ def compute_flash_flood_guidance_engine(
     current_water_storage_mm = sat_frac * wm_mm
     soil_moisture_deficit_mm = max(0.0, wm_mm - current_water_storage_mm)
 
-    # Smooth continuous AMC curve-number adjustment (avoids abrupt step cliffs at 35% / 75%)
+    # Continuous Antecedent Moisture Condition (AMC) curve-number scaling to avoid discrete step discontinuities
     cn_dry = max(30.0, curve_number * 0.45 / (1.0 - 0.0055 * curve_number))
     cn_wet = min(98.0, curve_number * 1.25 / (1.0 + 0.0025 * curve_number))
     if saturation_pct >= 50.0:
@@ -508,9 +508,12 @@ def compute_flash_flood_guidance_engine(
     if _INUNDATION_DEPTH_MODEL is None:
         _INUNDATION_DEPTH_MODEL = _load_inundation_depth_model()
 
-    if _INUNDATION_DEPTH_MODEL and "feature_weights" in _INUNDATION_DEPTH_MODEL:
+    use_manning = os.environ.get("USE_PHYSICAL_MANNING_DEPTH") == "1"
+    depth_model_is_synthetic = False
+    if (not use_manning) and _INUNDATION_DEPTH_MODEL and "feature_weights" in _INUNDATION_DEPTH_MODEL:
         dw = _INUNDATION_DEPTH_MODEL["feature_weights"]
         d_intercept = _INUNDATION_DEPTH_MODEL.get("intercept", 0.0)
+        depth_model_is_synthetic = bool(_INUNDATION_DEPTH_MODEL.get("is_synthetic_calibration", True))
         sar_drop_db = (saturation_pct / 100.0) * 14.0
         hand_m = max(0.2, 8.0 - (twi / 18.0) * 6.5)
         inund_extent_pct = min(100.0, max(5.0, (saturation_pct * 0.45) + (r_total_mm / 45.0) * 55.0))
@@ -618,6 +621,7 @@ def compute_flash_flood_guidance_engine(
         "ffg_raw_score": round(float(ffsi_raw), 2),
         "ridge_score": round(calibrated_score, 2) if calibrated_score is not None else None,
         "depth_score": round(depth_score, 2),
+        "depth_model_is_synthetic": depth_model_is_synthetic,
         "segmentation_score": round(seg_score, 2) if seg_score is not None else None,
         "segmentation_source": segmentation_source if (has_seg and seg_score is not None) else None,
         "weights": weights_used,
@@ -901,16 +905,19 @@ def get_flash_flood_risk(
             batched = ee.Dictionary(batch_dict).getInfo() or {}
 
             # Apply dynamic precipitation & soil moisture
+            missing_feeds: List[str] = []
             if batched.get("precip") is not None:
                 precip_anomaly = round(float(batched["precip"]), 1)
             else:
                 warnings.append("gpm_imerg_unavailable")
+                missing_feeds.append("gpm_imerg")
 
             era5_sat: Optional[float] = None
             if batched.get("vsw") is not None:
                 era5_sat = float(np.clip((float(batched["vsw"]) / 0.45) * 100.0, 5.0, 98.0))
             else:
                 warnings.append("era5_soil_moisture_unavailable")
+                missing_feeds.append("era5_soil_moisture")
 
             # Apply static terrain/land-cover layers from cache or fresh batched fetch
             if has_fresh_static and cached_static:
@@ -927,16 +934,19 @@ def get_flash_flood_risk(
                 twi = float(np.clip(15.5 - float(s_vals["slope"]) * 0.28, 4.0, 17.5))
             else:
                 warnings.append("srtm_unavailable")
+                missing_feeds.append("srtm")
 
             if s_vals.get("wc") is not None and int(s_vals["wc"]) in _WORLDCOVER_CN_MAP:
                 runoff_cn = _WORLDCOVER_CN_MAP[int(s_vals["wc"])]
             else:
                 warnings.append("worldcover_unavailable")
+                missing_feeds.append("worldcover")
 
             if s_vals.get("loss") is not None:
                 deforestation_pct = float(np.clip(float(s_vals["loss"]) * 100.0 * 1.8, 0.0, 85.0))
             else:
                 warnings.append("hansen_unavailable")
+                missing_feeds.append("hansen")
 
             if batched.get("mndwi") is not None:
                 gee_mndwi = float(batched["mndwi"])
@@ -956,12 +966,18 @@ def get_flash_flood_risk(
                     segmentation_inundation_pct = round(float(np.clip(max(0.0, (gee_mndwi + 0.35) * 45.0), 0.0, 65.0)), 2)
                     segmentation_sar_drop_db = round(gee_sar_delta, 2)
                 is_live = True
-                data_source = "live_google_earth_engine"
+                data_source = "live_google_earth_engine" if not missing_feeds else "partial_google_earth_engine_with_prior_blend"
                 window_tag = f" [event_replay {start_date}..{end_date}]" if (start_date and end_date) else ""
                 model_note = f"Live Google Earth Engine (GPM IMERG, Sentinel-1/2, ERA5-Land, SRTM, WorldCover, Hansen){window_tag}"
+            else:
+                warnings.append("sentinel_mndwi_unavailable")
+                missing_feeds.append("sentinel_mndwi")
+                data_source = "partial_google_earth_engine_with_prior_blend"
         except Exception as exc:
-            logger.debug("Live GEE flood reduction fallback: %s", exc)
-            warnings.append(f"gee_reduction_failed:{exc.__class__.__name__}")
+            logger.warning("Live GEE flood reduction failed: %s", exc)
+            raise RuntimeError(
+                f"Google Earth Engine reduction failed ({exc.__class__.__name__}); retry when GEE is reachable."
+            ) from exc
     else:
         raise RuntimeError(
             "Google Earth Engine is not initialized. Valid GEE credentials are required for /api/flood/risk."
@@ -992,8 +1008,12 @@ def get_flash_flood_risk(
     result["data_source"] = data_source
     result["cache_hit"] = False
     result["warnings"] = warnings
+    result["missing_feeds"] = missing_feeds
+    result["data_completeness_pct"] = round(((6 - len(missing_feeds)) / 6.0) * 100.0, 1)
+    result["prior_fallback_used"] = len(missing_feeds) > 0
 
-    _CACHE_DB.set("flood_risk", cache_key, dict(result), _GEE_CACHE_TTL_SEC)
+    if is_live:
+        _CACHE_DB.set("flood_risk", cache_key, dict(result), _GEE_CACHE_TTL_SEC)
     return result
 
 def get_planetary_alerts (
@@ -1327,6 +1347,7 @@ def is_land_region (lat :float ,lon :float )->bool :
     return False
 
 def render_heatmap_tile (bounds ,zoom :int ,layer_type :str ="heatmap")->bytes :
+    """Render a procedural synthetic preview PNG tile (not live satellite imagery)."""
     mid_lat =(bounds .south +bounds .north )/2.0
     mid_lon =(bounds .west +bounds .east )/2.0
 
