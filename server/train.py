@@ -529,18 +529,41 @@ def fit_ridge(X: np.ndarray, y: np.ndarray, lam: float) -> Tuple[float, np.ndarr
     return float(w[0]), w[1:]
 
 
+def _canonical_basin_group(basin_id: str) -> str:
+    """Strip _ctrl suffix so flood/control pairs sharing a bbox stay in the same spatial CV fold."""
+    bid = basin_id.strip()
+    return bid[:-5] if bid.endswith("_ctrl") else bid
+
+
+def _update_weights_manifest(updates: Dict[str, Any]) -> None:
+    manifest_path = os.path.join(WEIGHTS_DIR, "weights_manifest.json")
+    manifest: Dict[str, Any] = {}
+    if os.path.exists(manifest_path):
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as f:
+                manifest = json.load(f)
+        except Exception:
+            manifest = {}
+    manifest.update(updates)
+    manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
+    os.makedirs(WEIGHTS_DIR, exist_ok=True)
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+
+
 def compute_oof_predictions(
     X: np.ndarray, y: np.ndarray, basins: List[str], lam: float, standardize: bool = True
 ) -> Tuple[np.ndarray, Dict[str, float]]:
+    canon = [_canonical_basin_group(b) for b in basins]
     groups: Dict[str, List[int]] = defaultdict(list)
-    for idx, b in enumerate(basins):
+    for idx, b in enumerate(canon):
         groups[b].append(idx)
     if len(groups) < 2:
         raise ValueError("Spatial block CV requires at least 2 distinct basin_id groups.")
 
     oof = np.zeros_like(y)
     for held_out, test_idx in groups.items():
-        train_idx = [i for i in range(len(y)) if basins[i] != held_out]
+        train_idx = [i for i in range(len(y)) if canon[i] != held_out]
         X_tr, X_te = X[train_idx], X[test_idx]
         if standardize:
             mu = np.mean(X_tr, axis=0)
@@ -584,13 +607,14 @@ def _eval_lightgbm_spatial_cv(X: np.ndarray, y: np.ndarray, basins: List[str]) -
         print("LightGBM not installed; skipping --compare-gbm benchmark.")
         return None
 
+    canon = [_canonical_basin_group(b) for b in basins]
     groups: Dict[str, List[int]] = defaultdict(list)
-    for idx, b in enumerate(basins):
+    for idx, b in enumerate(canon):
         groups[b].append(idx)
 
     oof = np.zeros_like(y)
     for held_out, test_idx in groups.items():
-        train_idx = [i for i in range(len(y)) if basins[i] != held_out]
+        train_idx = [i for i in range(len(y)) if canon[i] != held_out]
         model = lgb.LGBMRegressor(
             n_estimators=120,
             learning_rate=0.05,
@@ -651,7 +675,7 @@ def cmd_train_geo(args: argparse.Namespace) -> None:
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "source_csv": os.path.basename(args.csv),
         "n_samples": int(len(y)),
-        "n_basins": int(len(set(basins))),
+        "n_basins": int(len({_canonical_basin_group(b) for b in basins})),
         "standardized": True,
         "uses_interactions": best_name.endswith("Interactions"),
         "best_lambda": best_lam,
@@ -667,6 +691,13 @@ def cmd_train_geo(args: argparse.Namespace) -> None:
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
+    _update_weights_manifest({
+        "geo_ridge_model": os.path.basename(args.out),
+        "geo_model_source_csv": os.path.basename(args.csv),
+        "geo_model_n_samples": int(len(y)),
+        "geo_model_uses_interactions": bool(best_name.endswith("Interactions")),
+        "geo_model_cv_metrics": best_cv,
+    })
     print(f"SELECTED: {best_name} (lam={best_lam}) -> {args.out} | CV={best_cv}")
 
 
@@ -891,7 +922,7 @@ def cmd_train_unet(args: argparse.Namespace) -> None:
 
     model.fit(train_ds, validation_data=val_ds, epochs=args.epochs, callbacks=callbacks)
 
-    # Sweep threshold on validation split, then evaluate on held-out test split
+    # Optimize binary classification threshold on the validation split prior to held-out test evaluation
     val_y = np.concatenate([y.numpy() for _, y in val_ds], axis=0)
     val_p = model.predict(val_ds, verbose=0)
     best_thresh = max(
@@ -963,7 +994,7 @@ def cmd_export_tflite(args: argparse.Namespace) -> None:
     with open(args.out, "wb") as f:
         f.write(tflite_model)
 
-    # 1-sample parity check between Keras and TFLite (skip gracefully if Flex delegate is unavailable)
+    # Verify single-sample numerical parity between Keras and TFLite; skip if the runtime lacks Flex delegate support
     try:
         sample = np.random.default_rng(0).random((1, 2, input_size, input_size, 3), dtype=np.float32)
         keras_out = model.predict(sample, verbose=0)
@@ -1034,6 +1065,8 @@ def cmd_calibrate(args: argparse.Namespace) -> None:
     scores_list: List[float] = []
     labels_list: List[int] = []
     calibration_mode = "pre_scored_csv"
+    uses_interactions: Optional[bool] = None
+    best_lam: Optional[float] = None
     with open(args.csv, "r", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         fields = set(reader.fieldnames or [])
@@ -1049,8 +1082,13 @@ def cmd_calibrate(args: argparse.Namespace) -> None:
         calibration_mode = "out_of_fold_spatial_block_cv"
         X_base, y, basins = load_geolocated_rows(args.csv)
         X_inter = add_interactions(X_base)
-        best_lam, _ = tune_lambda(X_inter, y, basins, standardize=True)
-        oof, _ = compute_oof_predictions(X_inter, y, basins, lam=best_lam, standardize=True)
+        lam_std, m_std = tune_lambda(X_base, y, basins, standardize=True)
+        lam_int, m_int = tune_lambda(X_inter, y, basins, standardize=True)
+        if m_int["spatial_cv_rmse"] < m_std["spatial_cv_rmse"]:
+            X_sel, best_lam, uses_interactions = X_inter, lam_int, True
+        else:
+            X_sel, best_lam, uses_interactions = X_base, lam_std, False
+        oof, _ = compute_oof_predictions(X_sel, y, basins, lam=best_lam, standardize=True)
         scores = np.clip(oof * 100.0, 5.0, 98.0)
         labels = (y >= 0.50).astype(np.int64)
     elif "target_ffsi_0_1" in fields:
@@ -1066,10 +1104,12 @@ def cmd_calibrate(args: argparse.Namespace) -> None:
 
     bands, best = calibrate_thresholds(scores, labels)
 
-    payload = {
+    payload: Dict[str, Any] = {
         "calibrated_at": datetime.now(timezone.utc).isoformat(),
         "source_csv": os.path.basename(args.csv),
         "calibration_mode": calibration_mode,
+        "uses_interactions": uses_interactions,
+        "best_lambda": best_lam,
         "n_events": int(len(labels)),
         "n_emergencies": int(np.sum(labels == 1)),
         "thresholds": bands,
@@ -1078,6 +1118,11 @@ def cmd_calibrate(args: argparse.Namespace) -> None:
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
+    _update_weights_manifest({
+        "alert_thresholds": os.path.basename(args.out),
+        "alert_thresholds_source_csv": os.path.basename(args.csv),
+        "alert_thresholds_uses_interactions": uses_interactions,
+    })
     print(f"Saved calibrated thresholds ({calibration_mode}) to {args.out}: {bands} | J={best['youden_j']} F1={best['f1']}")
 
 

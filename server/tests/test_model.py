@@ -485,7 +485,7 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
             else:
                 cold_gee_latencies_ms.append(first_ms)
 
-            # Second pass to measure SQLite cache hit latency
+            # Execute a second query to measure SQLite cache-hit latency
             tc0 = time.perf_counter()
             eco_cached = gee_utils.get_flash_flood_risk(
                 bbox,
@@ -497,7 +497,7 @@ def run_comprehensive_hydrological_benchmark(num_mc_iterations: int = 200) -> Di
             if eco_cached.get("cache_hit"):
                 cached_gee_latencies_ms.append((tc1 - tc0) * 1000.0)
 
-            # Feed identical live-GEE-observed covariates to all 7 traditional models
+            # Supply identical live GEE covariates to all baseline hydrological models
             precip = float(eco_res["precipitation_anomaly_mm"])
             soil_sat = float(eco_res["soil_saturation_pct"])
             cn = float(eco_res["runoff_factor_cn"])
