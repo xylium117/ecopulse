@@ -1,7 +1,7 @@
 # Core API & Google Earth Engine Runtime
 fastapi==0.168.4
 uvicorn[standard]==0.30.6
-pydantic==2.9.2
+pydantic==2.14.4
 numpy>=1.26.4
 Pillow==10.4.0
 mercantile==1.2.1
