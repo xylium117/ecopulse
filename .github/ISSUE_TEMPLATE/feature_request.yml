@@ -1,0 +1,36 @@
+name: Feature Request
+description: Propose a new hydrological model, dataset integration, or dashboard capability
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Target Component
+      options:
+        - Backend API (FastAPI)
+        - GEE Telemetry & Fusion
+        - ML Training CLI (server/train.py)
+        - Frontend Dashboard (client/)
+        - Benchmarks & Evaluation
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What limitation or gap does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the technical or scientific approach.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Scientific / Engineering Motivation
+      description: References, datasets, or expected impact on accuracy/latency.

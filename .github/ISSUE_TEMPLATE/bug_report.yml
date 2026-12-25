@@ -1,0 +1,51 @@
+name: Bug Report
+description: Report a bug in the EcoPulse API, GEE telemetry pipeline, ML training CLI, or dashboard
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue with **EcoPulse**. Please include reproducible steps and any relevant error logs (without pasting API keys or service account JSON contents).
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - Backend API (FastAPI)
+        - GEE Telemetry & Fusion
+        - ML Training CLI (server/train.py)
+        - Frontend Dashboard (client/)
+        - Docker / Deployment
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the Bug
+      description: Clear and concise summary of what happened.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to Reproduce
+      description: Exact command, API endpoint, bounding box, or UI action.
+      placeholder: |
+        1. Run `...`
+        2. Send request to `/api/flood/risk?...`
+        3. Observe error
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Environment & Error Logs
+      description: OS, Python version, and traceback (strip any credentials).
+      render: shell

@@ -1,33 +1,46 @@
-name: CI Server Test Suite
+name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  unit-tests:
+    name: Backend & Frontend Checks
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-          cache: 'pip'
-
-      - name: Install Dependencies
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: server/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install runtime and test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install httpx pytest
-          pip install -r server/requirements.txt
-
-      - name: Run Test Suite
-        env:
-          PYTHONPATH: .
+          pip install -r server/requirements.txt pytest
+      - name: Syntax check all server modules
         run: |
-          python -m pytest server/tests -v
+          python -m py_compile server/*.py server/tests/*.py
+      - name: Smoke check unified training CLI
+        run: |
+          python -m server.train --help
+      - name: Syntax check frontend JavaScript
+        run: |
+          node --check client/js/app.js
+      - name: Run offline unit tests
+        run: |
+          pytest -m "not live_gee" -v

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: EcoPulse Live Dashboard
+    url: https://xylium117.github.io/ecopulse/
+    about: Open the interactive EcoPulse Flash Flood & Multi-Hazard Intelligence dashboard.
+  - name: Repository Documentation
+    url: https://github.com/xylium117/ecopulse#readme
+    about: Read setup, API endpoints, and Google Earth Engine configuration instructions.
