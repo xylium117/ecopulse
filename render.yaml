@@ -18,4 +18,8 @@ services:
         sync: false
       - key: MODEL_FLOOD_TFLITE_PATH
         value: server/weights/unet_flood_compact_fp16.tflite
+      - key: CUDA_VISIBLE_DEVICES
+        value: "-1"
+      - key: TF_CPP_MIN_LOG_LEVEL
+        value: "2"
 

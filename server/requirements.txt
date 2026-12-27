@@ -1,4 +1,5 @@
-# Core API & Google Earth Engine Runtime
+# Core API & Google Earth Engine Runtime (keeps Render Free Tier < 512 MiB)
+# For training & local Keras/TFLite inference, install server/requirements-train.txt
 fastapi==0.168.4
 uvicorn[standard]==0.30.6
 pydantic==2.9.2
@@ -9,9 +10,3 @@ python-multipart==0.0.9
 python-dotenv==1.2.4
 earthengine-api==1.1.2
 httpx==0.29.0
-
-# Model Training, GeoTIFF Preparation & Spatial CV (optional for API-only deployments)
-tensorflow>=2.16.0
-rasterio>=1.3.10
-scikit-learn>=1.5.0
-lightgbm>=4.7.0

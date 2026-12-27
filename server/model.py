@@ -170,17 +170,18 @@ class WildfireSegmenter :
         self ._init_model ()
 
     def _init_model (self ):
+        if not os .path .exists (self .weights_path ):
+            self ._tf_available =False
+            logger .info (
+            "No trained wildfire weights file at %s. Using lightweight algorithmic segmenter.",self .weights_path
+            )
+            return
         try :
             import tensorflow as tf
             self ._model =build_spatiotemporal_unet ()
-            if os .path .exists (self .weights_path ):
-                self ._model .load_weights (self .weights_path )
-                self ._weights_loaded =True
-                logger .info ("Loaded spatio-temporal U-Net weights from %s",self .weights_path )
-            else :
-                logger .info (
-                "No trained wildfire weights file at %s. Initializing in demonstration mode.",self .weights_path
-                )
+            self ._model .load_weights (self .weights_path )
+            self ._weights_loaded =True
+            logger .info ("Loaded spatio-temporal U-Net weights from %s",self .weights_path )
         except Exception as exc :
             self ._tf_available =False
             logger .warning ("TensorFlow engine unavailable (%s) — using high-performance algorithmic inference.",exc )
@@ -617,6 +618,13 @@ class FloodSegmenter :
                 self ._inference_backend ="tflite"
                 logger .info ("Loaded TFLite Flood U-Net from %s",self .tflite_path )
                 return
+
+        if not os .path .exists (self .weights_path ):
+            self ._tf_available =False
+            logger .info (
+            "No trained flood weights file at %s. Using algorithmic SAR/MNDWI segmenter.",self .weights_path
+            )
+            return
 
         try :
             import json
